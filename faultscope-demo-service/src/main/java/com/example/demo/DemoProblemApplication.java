@@ -1,56 +1,162 @@
 package com.example.demo;
 
+import com.example.order.OrderService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 
-@SpringBootApplication
+@SpringBootApplication(scanBasePackages = "com.example")
 public class DemoProblemApplication {
     public static void main(String[] args) {
         SpringApplication.run(DemoProblemApplication.class, args);
     }
 }
 
+@Component
+class DemoSchemaInitializer implements CommandLineRunner {
+    private final JdbcTemplate jdbcTemplate;
+
+    DemoSchemaInitializer(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @Override
+    public void run(String... args) {
+        jdbcTemplate.execute("""
+                create table if not exists order_item (
+                    id bigint primary key,
+                    order_id bigint not null,
+                    status varchar(32) not null,
+                    updated_at timestamp not null default current_timestamp on update current_timestamp
+                )
+                """);
+        jdbcTemplate.update("""
+                insert into order_item(id, order_id, status)
+                values (1, 10086, 'INIT')
+                on duplicate key update status = values(status)
+                """);
+    }
+}
+
 @RestController
+@RequestMapping("/demo")
 class DemoProblemController {
+    private final OrderService orderService;
+
+    DemoProblemController(OrderService orderService) {
+        this.orderService = orderService;
+    }
+
+    @PostMapping("/reset")
+    ResponseEntity<Map<String, Object>> reset() {
+        orderService.resetDemoData();
+        return ResponseEntity.ok(Map.of(
+                "status", "RESET",
+                "orderId", 10086,
+                "message", "Demo data is ready."
+        ));
+    }
+
+    @PostMapping("/leak-transaction")
+    ResponseEntity<Map<String, Object>> leakTransaction() throws SQLException {
+        String lockId = orderService.openLeakedTransaction(10086L);
+        return ResponseEntity.ok(Map.of(
+                "status", "LOCK_HELD",
+                "lockId", lockId,
+                "orderId", 10086,
+                "message", "A manual transaction updated order_item and is intentionally left open."
+        ));
+    }
+
+    @PostMapping("/release-leaked-transaction")
+    ResponseEntity<Map<String, Object>> releaseLeakedTransaction() {
+        int released = orderService.releaseLeakedTransactions();
+        return ResponseEntity.ok(Map.of(
+                "status", "RELEASED",
+                "released", released
+        ));
+    }
+
+    @PostMapping("/submit-order")
+    ResponseEntity<Map<String, Object>> submitOrder() {
+        String traceId = "txn-demo-" + UUID.randomUUID();
+        orderService.submitOrder(10086L, traceId);
+        return ResponseEntity.ok(Map.of(
+                "traceId", traceId,
+                "status", "PAID"
+        ));
+    }
+
+    @GetMapping("/mysql-transaction-timeout")
+    ResponseEntity<Map<String, Object>> runFullScenario() throws SQLException {
+        orderService.resetDemoData();
+        String lockId = orderService.openLeakedTransaction(10086L);
+        submitOrder();
+        return ResponseEntity.ok(Map.of("status", "UNEXPECTED_SUCCESS", "lockId", lockId));
+    }
+}
+
+@RestControllerAdvice
+class DemoExceptionHandler {
     private final LokiLogPusher lokiLogPusher;
 
-    DemoProblemController(LokiLogPusher lokiLogPusher) {
+    DemoExceptionHandler(LokiLogPusher lokiLogPusher) {
         this.lokiLogPusher = lokiLogPusher;
     }
 
-    @GetMapping("/demo/mysql-transaction-timeout")
-    ResponseEntity<Map<String, String>> mysqlTransactionTimeout() {
-        String traceId = "txn-demo-20260503-001";
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<Map<String, Object>> handle(Exception exception) {
+        String traceId = extractTraceId(exception);
+        String stackTrace = stackTrace(exception);
         String log = """
-                2026-05-03 01:23:45.912 ERROR faultscope-demo-service traceId=%s request=/orders/submit
-                org.springframework.transaction.TransactionTimedOutException: Transaction timed out: deadline exceeded after 30s
-                    at org.springframework.transaction.support.ResourceHolderSupport.checkTransactionTimeout(ResourceHolderSupport.java:155)
-                    at com.example.order.OrderService.submitOrder(OrderService.java:87)
-                    at com.example.order.OrderController.submit(OrderController.java:42)
-                Caused by: java.sql.SQLException: Lock wait timeout exceeded; try restarting transaction
-                    SQL: update order_item set status='PAID' where order_id=10086
-                    MySQL: trx_state=LOCK WAIT, blocking_table=order_item, wait_seconds=28
-                Business clue: @Transactional method submitOrder calls InventoryClient.reserve before batch update.
-                """.formatted(traceId);
+                %s ERROR faultscope-demo-service traceId=%s request=/demo/submit-order
+                %s
+                """.formatted(Instant.now(), traceId, stackTrace);
         lokiLogPusher.push("faultscope-demo-service", traceId, log);
         return ResponseEntity.internalServerError().body(Map.of(
                 "traceId", traceId,
-                "error", "Transaction timed out",
-                "message", log
+                "error", exception.getClass().getName(),
+                "message", exception.getMessage() == null ? "" : exception.getMessage(),
+                "log", log
         ));
+    }
+
+    private String extractTraceId(Exception exception) {
+        Throwable cursor = exception;
+        while (cursor != null) {
+            if (cursor instanceof DemoTransactionTimeoutException demoException) {
+                return demoException.traceId();
+            }
+            cursor = cursor.getCause();
+        }
+        return "txn-demo-" + UUID.randomUUID();
+    }
+
+    private String stackTrace(Exception exception) {
+        StringWriter writer = new StringWriter();
+        exception.printStackTrace(new PrintWriter(writer));
+        return writer.toString();
     }
 }
 
@@ -88,15 +194,12 @@ class LokiLogPusher {
                 .build();
         try {
             httpClient.send(request, HttpResponse.BodyHandlers.discarding());
-        } catch (IOException e) {
+        } catch (Exception e) {
             throw new IllegalStateException("Push log to Loki failed: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Push log to Loki interrupted", e);
         }
     }
 
     private String escape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+        return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "");
     }
 }

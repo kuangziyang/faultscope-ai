@@ -8,8 +8,7 @@ FaultScope AI 是一个面向 Java 生产故障的根因分析智能体平台。
 faultscope-ai
 ├── faultscope-server        # Spring Boot 后端和诊断编排引擎
 ├── faultscope-web           # React/Vite 前端，通过 Maven 接入聚合构建
-├── faultscope-demo-service  # 可产生事务超时日志的 Java demo 服务
-└── infra                    # Podman/Loki/ops-bastion/GitLab 配置
+└── faultscope-demo-service  # 真实 MySQL 锁等待超时 demo 服务
 ```
 
 根目录是 Maven 聚合工程，已在 `.mvn/maven.config` 固定本地 Maven 仓库：
@@ -41,12 +40,14 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
 
 ## 本地运行
 
-启动 Loki：
+启动 Loki。仓库不包含基础设施目录，若你保留了本地 workbench，可以用：
 
 ```bash
-cd infra
+cd /Users/sie/work/ai_workspace/异常分析Agent/faultscope-ai-workbench/infra
 podman compose -f podman-compose.yml up -d loki
 ```
+
+或者自行启动一个监听 `3100` 端口的 Loki。
 
 启动后端：
 
@@ -60,6 +61,14 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
 /private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-demo-service spring-boot:run
+```
+
+demo 服务会连接本地 MySQL：
+
+```properties
+spring.datasource.url=jdbc:mysql://localhost:3306/faultscope_demo?createDatabaseIfNotExist=true
+spring.datasource.username=root
+spring.datasource.password=root
 ```
 
 启动前端开发服务：
@@ -119,7 +128,35 @@ code-search.cache-dir=${user.home}/.faultscope/repos
 
 ## Demo 验证流程
 
-触发 demo 事务超时：
+这个 demo 不是 mock 日志。它会连接真实 MySQL，先手动开启一个 JDBC 事务并更新 `order_item`，然后故意不 `commit`/`rollback`/`close`，让另一个提交订单请求更新同一行，最终触发真实的 `Lock wait timeout exceeded`。
+
+准备数据：
+
+```bash
+curl -s -X POST http://localhost:8090/demo/reset
+```
+
+手动开启并泄漏事务锁：
+
+```bash
+curl -s -X POST http://localhost:8090/demo/leak-transaction
+```
+
+提交订单，等待约 3 秒后会触发真实 MySQL 锁等待超时：
+
+```bash
+curl -s -X POST http://localhost:8090/demo/submit-order
+```
+
+返回里的 `log` 字段就是可以提交给分析助手的真实异常日志。
+
+清理泄漏事务：
+
+```bash
+curl -s -X POST http://localhost:8090/demo/release-leaked-transaction
+```
+
+也可以一键触发完整场景：
 
 ```bash
 curl -s http://localhost:8090/demo/mysql-transaction-timeout
@@ -129,7 +166,7 @@ curl -s http://localhost:8090/demo/mysql-transaction-timeout
 
 ```bash
 curl -s -G http://localhost:3100/loki/api/v1/query_range \
-  --data-urlencode 'query={app="faultscope-demo-service"} |= "Transaction timed out"' \
+  --data-urlencode 'query={app="faultscope-demo-service"} |= "Lock wait timeout exceeded"' \
   --data-urlencode 'limit=5'
 ```
 
@@ -139,32 +176,4 @@ curl -s -G http://localhost:3100/loki/api/v1/query_range \
 curl -s -X POST http://localhost:8080/api/analysis-tasks \
   -H 'Content-Type: application/json' \
   -d '{"input":"2026-05-03 01:23:45.912 ERROR faultscope-demo-service traceId=txn-demo-20260503-001 org.springframework.transaction.TransactionTimedOutException: Transaction timed out Caused by: java.sql.SQLException: Lock wait timeout exceeded"}'
-```
-
-## Podman 容器化
-
-本地 MySQL/Redis 默认复用已有容器：
-
-- MySQL：`Mysql8`，`root/root`
-- Redis：`Redis`，无密码
-
-启动基础设施：
-
-```bash
-cd infra
-podman compose -f podman-compose.yml up -d loki ops-bastion
-```
-
-启动应用容器：
-
-```bash
-cd infra
-podman compose -f podman-compose.yml --profile app up -d --build
-```
-
-GitLab 较重，默认不启动。需要时：
-
-```bash
-cd infra
-podman compose -f podman-compose.yml --profile gitlab up -d gitlab
 ```
