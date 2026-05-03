@@ -1,0 +1,69 @@
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Local secrets and runtime configuration
+faultscope-server/config/application-local.properties
+*.local.properties
+.env
+.env.*
+!.env.example
+
+# Maven / Java build outputs
+target/
+**/target/
+build/
+**/build/
+out/
+**/out/
+*.class
+*.jar
+*.war
+*.ear
+
+# Frontend dependencies and build outputs
+node_modules/
+**/node_modules/
+faultscope-web/node/
+faultscope-web/dist/
+faultscope-web/tsconfig.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDE files
+.idea/
+**/.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+*.swp
+*.swo
+
+# Spring / editor metadata
+.apt_generated/
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache/
+bin/
+**/bin/
+
+# Gradle leftovers from scaffolding or IDE imports
+.gradle/
+gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+
+# Logs and temp files
+logs/
+*.log
+*.tmp
+*.temp
+
+# Generated reports / local caches
+.cache/
+.mvn/timing.properties
