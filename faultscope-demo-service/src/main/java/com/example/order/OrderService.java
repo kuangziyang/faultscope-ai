@@ -89,15 +89,3 @@ public class OrderService {
     private record LeakedTransaction(String id, Connection connection) {
     }
 }
-
-interface InventoryClient {
-    void reserve(long orderId);
-}
-
-@Service
-class LocalInventoryClient implements InventoryClient {
-    @Override
-    public void reserve(long orderId) {
-        // A tiny in-process dependency call keeps the demo close to a real order submission path.
-    }
-}
