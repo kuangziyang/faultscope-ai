@@ -78,7 +78,6 @@ type HypothesisEvaluationView = {
 type HypothesisRound = {
   index: number;
   commands: ToolTask[];
-  toolRuns: AgentRun[];
   evidence: EvidenceItem[];
   evaluation: HypothesisEvaluationView | null;
 };
@@ -622,7 +621,6 @@ function HypothesisAnalysisCard({
             <div className="round-head">
               <strong>第 {round.index} 轮论证</strong>
               <span>{round.commands.length} 个取证命令</span>
-              <span>{round.toolRuns.length} 个工具反馈</span>
             </div>
             <div className="round-grid">
               <div className="round-column">
@@ -639,18 +637,6 @@ function HypothesisAnalysisCard({
                     {task.queries.length > 0 && <small>查询：{task.queries.join('、')}</small>}
                   </article>
                 )) : <p className="muted-text">本轮没有新增取证命令。</p>}
-              </div>
-              <div className="round-column">
-                <div className="section-label">工具 Agent 反馈</div>
-                {round.toolRuns.length > 0 ? round.toolRuns.map((run, index) => (
-                  <article className="round-tool" key={`${run.agentName}-${index}`}>
-                    <span className="trace-icon">{iconFor(run.agentName)}</span>
-                    <div>
-                      <strong>{run.agentName}</strong>
-                      <p>{compactRunSummary(run.summary)}</p>
-                    </div>
-                  </article>
-                )) : <p className="muted-text">本轮尚未收到工具反馈。</p>}
               </div>
               <div className="round-column">
                 <div className="section-label">证据链</div>
@@ -910,7 +896,6 @@ function buildHypothesisAnalyses(result: AnalysisResult | null, evidenceGroups: 
         round.commands.push(...(pendingCommandsByHypothesis.get(currentHypothesisId) ?? []));
         pendingCommandsByHypothesis.delete(currentHypothesisId);
       }
-      round.toolRuns.push(run);
     }
   }
 
@@ -945,7 +930,6 @@ function ensureOpenRound(analysis: HypothesisAnalysis) {
   const created: HypothesisRound = {
     index: analysis.rounds.length + 1,
     commands: [],
-    toolRuns: [],
     evidence: analysis.evidenceChain,
     evaluation: null
   };
