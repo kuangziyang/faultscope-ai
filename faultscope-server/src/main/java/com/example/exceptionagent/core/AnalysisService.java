@@ -206,7 +206,8 @@ public class AnalysisService {
         log.info("分析阶段变更：taskId={} status={}", task.id(), task.status());
         context = new AgentContext(task, input, evidenceBoard);
         publish(progressListener, task, runs);
-        AgentOutput reportOutput = runAgent(agentRegistry.reportAgent(), context, runs);
+        // 直接调用 reportAgent.run() 而不经过 runAgent()，避免输出进入 runs 显示在论证区
+        AgentOutput reportOutput = agentRegistry.reportAgent().run(context);
         String reportAgentSummary = reportOutput.summary();
         publish(progressListener, task, runs);
 
