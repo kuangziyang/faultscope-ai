@@ -189,6 +189,72 @@ button:disabled {
   min-height: 0;
 }
 
+.report-summary {
+  padding: 12px;
+}
+
+.report-summary .confidence {
+  font-size: 28px;
+  font-weight: 900;
+  color: var(--primary);
+  text-align: center;
+}
+
+.report-summary h2 {
+  font-size: 15px;
+  margin: 8px 0;
+  text-align: center;
+}
+
+.report-button {
+  background: var(--primary);
+  border: none;
+  border-radius: 6px;
+  color: white;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 16px;
+  margin-top: 8px;
+}
+
+.report-button:hover {
+  opacity: 0.9;
+}
+
+.report-modal {
+  background: white;
+  border-radius: 12px;
+  max-width: 600px;
+  max-height: 80vh;
+  overflow: auto;
+  width: 90vw;
+}
+
+.report-modal h2 {
+  font-size: 16px;
+  margin: 0 0 16px 0;
+}
+
+.report-modal .section-label {
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 16px;
+}
+
+.report-modal ul,
+.report-modal li {
+  margin: 4px 0;
+}
+
+.report-modal pre {
+  background: var(--surface2);
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+
 .trace-scroll,
 .report-scroll {
   min-height: 0;

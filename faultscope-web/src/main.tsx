@@ -154,10 +154,10 @@ function App() {
   const [configMessage, setConfigMessage] = useState('');
   const [editingAgent, setEditingAgent] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<EvidenceItem | null>(null);
+  const [showReport, setShowReport] = useState(false);
 
   const result = conversation?.analysis ?? null;
   const evidenceGroups = useMemo(() => buildEvidenceGroups(result), [result]);
-  const workItems = useMemo(() => buildWorkItems(result), [result]);
   const hypothesisAnalyses = useMemo(() => buildHypothesisAnalyses(result, evidenceGroups), [result, evidenceGroups]);
   const groupedConfigs = useMemo(() => groupConfigs(configs), [configs]);
   const isRunning = conversation?.session.status === 'RUNNING';
@@ -325,20 +325,12 @@ function App() {
             <div className="panel report-panel">
               <div className="panel-title">根因报告</div>
               {result ? (
-                <div className="report-scroll">
+                <div className="report-summary">
                   <div className="confidence">{Math.round(result.report.confidence * 100)}%</div>
                   <h2>{result.report.rootCause}</h2>
-                  {result.report.reportSummary && (
-                    <details className="report-summary-details">
-                      <summary>报告生成摘要</summary>
-                      <pre className="report-summary">{result.report.reportSummary}</pre>
-                    </details>
-                  )}
-                  <div className="section-label">修复建议</div>
-                  <ul>
-                    {result.report.repairSuggestions.map((item) => <li key={item}>{item}</li>)}
-                  </ul>
-                  {isRunning && <div className="live-indicator"><Loader2 className="spin" size={15} /> 最终报告生成中</div>}
+                  <button className="report-button" onClick={() => setShowReport(true)}>
+                    查看完整报告
+                  </button>
                 </div>
               ) : (
                 <div className="empty">报告将在分析完成后生成</div>
@@ -396,31 +388,6 @@ function App() {
               </div>
             </div>
           </section>
-          <section className="evidence-band">
-            <div className="panel evidence-panel">
-              <div className="panel-title">工作记录</div>
-              <div className="work-list">
-                {workItems.length > 0 ? workItems.map((item) => (
-                  <article className="work-card" key={item.id}>
-                    <div className="evidence-head">
-                      <div className="evidence-agent">
-                        <span className="trace-icon">{iconFor(item.sourceAgent)}</span>
-                        <span>{item.sourceAgent}</span>
-                      </div>
-                      <strong>{item.sourceTool} · {Math.round(item.confidence * 100)}%</strong>
-                    </div>
-                    <p>{evidenceTask(item)}</p>
-                    <small>{evidenceResult(item)}</small>
-                    <button className="detail-button" onClick={() => setDetailItem(item)}>
-                      查看执行详情
-                    </button>
-                  </article>
-                )) : (
-                  <div className="empty">等待 Agent 执行任务</div>
-                )}
-              </div>
-            </div>
-          </section>
           {detailItem && (
             <div className="modal-backdrop" role="presentation" onMouseDown={() => setDetailItem(null)}>
               <section className="evidence-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
@@ -428,7 +395,7 @@ function App() {
                   <div className="agent-name">
                     <span className="trace-icon">{iconFor(detailItem.sourceAgent)}</span>
                     <div>
-                      <strong>{detailItem.sourceAgent} {isEvidenceItem(detailItem) ? '证据详情' : '工作记录详情'}</strong>
+                      <strong>{detailItem.sourceAgent} 证据详情</strong>
                       <small>{detailItem.sourceTool} · {hypothesisLabel(detailItem)}</small>
                     </div>
                   </div>
@@ -438,7 +405,7 @@ function App() {
                 </div>
                 <div className="modal-body evidence-modal-body">
                   <EvidenceField label="总控下达的任务" value={evidenceTask(detailItem)} />
-                  <EvidenceField label={isEvidenceItem(detailItem) ? '证据判断' : '执行结果'} value={detailItem.summary} strong />
+                  <EvidenceField label="证据判断" value={detailItem.summary} strong />
                   {(detailItem.evidenceGaps?.length ?? 0) > 0 && <EvidenceField label="证据缺口" value={detailItem.evidenceGaps!.join('、')} />}
                   {(detailItem.acceptanceCriteria?.length ?? 0) > 0 && <EvidenceField label="命中标准" value={detailItem.acceptanceCriteria!.join('、')} />}
                   <div className="section-label">关键详情</div>
@@ -447,6 +414,44 @@ function App() {
                   <div className="signals">
                     {detailItem.signals.map((signal) => <span key={signal}>{signal}</span>)}
                   </div>
+                </div>
+              </section>
+            </div>
+          )}
+          {showReport && result && (
+            <div className="modal-backdrop" role="presentation" onMouseDown={() => setShowReport(false)}>
+              <section className="report-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+                <div className="modal-head">
+                  <div className="agent-name">
+                    <div>
+                      <strong>根因分析报告</strong>
+                      <small>置信度：{Math.round(result.report.confidence * 100)}%</small>
+                    </div>
+                  </div>
+                  <button className="close-button" onClick={() => setShowReport(false)} aria-label="关闭">
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="modal-body">
+                  <h2>{result.report.rootCause}</h2>
+                  {result.report.reportSummary && (
+                    <>
+                      <div className="section-label">推理摘要</div>
+                      <pre className="report-summary">{result.report.reportSummary}</pre>
+                    </>
+                  )}
+                  <div className="section-label">证据链</div>
+                  <ul className="evidence-chain-list">
+                    {result.report.evidenceChain.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
+                  <div className="section-label">修复建议</div>
+                  <ul>
+                    {result.report.repairSuggestions.map((item, index) => (
+                      <li key={index}>{item}</li>
+                    ))}
+                  </ul>
                 </div>
               </section>
             </div>
@@ -787,13 +792,6 @@ function buildEvidenceGroups(result: AnalysisResult | null): EvidenceGroup[] {
       priorityLabel: index === 0 ? '最高可能候选' : `第 ${index + 1} 候选`,
       items: groups.get(id) ?? []
     }));
-}
-
-function buildWorkItems(result: AnalysisResult | null) {
-  if (!result) {
-    return [];
-  }
-  return result.evidence.filter((item) => !isEvidenceItem(item));
 }
 
 function isEvidenceItem(item: EvidenceItem) {
