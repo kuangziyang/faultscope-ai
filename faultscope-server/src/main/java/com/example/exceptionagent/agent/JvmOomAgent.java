@@ -1,15 +1,27 @@
 package com.example.exceptionagent.agent;
 
 import com.example.exceptionagent.model.EvidenceItem;
-import com.example.exceptionagent.tool.DemoToolGateway;
+import com.example.exceptionagent.agentscope.FaultScopeToolkits;
+import com.example.exceptionagent.agentscope.ReActDomainAgentRunner;
+import com.example.exceptionagent.tool.CommandResult;
+import com.example.exceptionagent.tool.JvmDiagnosticTool;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
 public class JvmOomAgent implements DiagnosisAgent {
-    private final DemoToolGateway tools;
+    private static final Logger log = LoggerFactory.getLogger(JvmOomAgent.class);
+    private final JvmDiagnosticTool jvmDiagnosticTool;
+    private final ReActDomainAgentRunner reActRunner;
 
-    public JvmOomAgent(DemoToolGateway tools) {
-        this.tools = tools;
+    public JvmOomAgent(JvmDiagnosticTool jvmDiagnosticTool) {
+        this(jvmDiagnosticTool, null);
+    }
+
+    public JvmOomAgent(JvmDiagnosticTool jvmDiagnosticTool, ReActDomainAgentRunner reActRunner) {
+        this.jvmDiagnosticTool = jvmDiagnosticTool;
+        this.reActRunner = reActRunner;
     }
 
     @Override
@@ -19,13 +31,26 @@ public class JvmOomAgent implements DiagnosisAgent {
 
     @Override
     public AgentOutput run(AgentContext context) {
+        log.info("JVM 取证开始：taskId={} objective={}", context.task().id(), objective(context));
+        if (reActRunner != null) {
+            return reActRunner.run(name(), "jvm", "agentscope-jvm-tool", """
+                    可用工具 jvm_collect 读取 MAT 摘要或 JVM histogram。
+                    你需要自己判断是否需要采集 JVM/MAT 证据。
+                    """, FaultScopeToolkits.jvm(jvmDiagnosticTool), context);
+        }
+        CommandResult result = jvmDiagnosticTool.collect();
+        log.info("JVM 取证完成：taskId={} success={} outputLength={}",
+                context.task().id(), result.success(), result.output() == null ? 0 : result.output().length());
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "mat-summary", "jvm",
-                "MAT/JVM 摘要取证完成，任务：" + objective(context), tools.mat(context.input()),
-                List.of("oom", "large_object", "ExportTaskResult"), 0.91);
-        return AgentOutput.of("JVM 取证完成：" + objective(context), List.of(evidence), List.of());
+                result.success() ? "真实 JVM/MAT 取证完成" : "真实 JVM/MAT 取证失败",
+                result.output(),
+                result.success() ? List.of("jvm_real_input") : List.of("jvm_query_failed"),
+                result.success() ? 0.75 : 0.25);
+        return AgentOutput.of(result.success() ? "JVM 取证完成" : "JVM 取证失败", List.of(evidence), List.of());
     }
 
     private String objective(AgentContext context) {
         return context.toolTask() == null ? "分析 JVM/OOM 摘要" : context.toolTask().objective();
     }
+
 }

@@ -43,7 +43,7 @@ public class AnalysisController {
     }
 
     @GetMapping("/analysis-tasks/{id}")
-    public AnalysisResult get(@PathVariable String id) {
+    public AnalysisResult get(@PathVariable("id") String id) {
         return results.get(id);
     }
 

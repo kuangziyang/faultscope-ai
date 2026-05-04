@@ -6,6 +6,7 @@ public record AnalysisReport(
         String rootCause,
         double confidence,
         List<String> evidenceChain,
-        List<String> repairSuggestions
+        List<String> repairSuggestions,
+        String reportSummary
 ) {
 }

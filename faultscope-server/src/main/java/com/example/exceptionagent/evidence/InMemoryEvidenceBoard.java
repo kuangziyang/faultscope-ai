@@ -32,9 +32,11 @@ public class InMemoryEvidenceBoard implements EvidenceBoard {
         List<EvidenceItem> taskItems = new ArrayList<>(list(taskId));
         StringBuilder builder = new StringBuilder();
         for (EvidenceItem item : taskItems) {
-            // 给 LLM 的摘要只保留来源、摘要、信号和置信度，避免把大段日志/代码塞爆上下文。
-            String line = "- [%s/%s] %s signals=%s confidence=%.2f%n"
-                    .formatted(item.sourceAgent(), item.type(), item.summary(), item.signals(), item.confidence());
+            // 给 LLM 的摘要保留产物类型和证据立场，避免把“执行记录”误判为“支持证据”。
+            String line = "- [%s/%s/%s/%s] hypotheses=%s gaps=%s criteria=%s %s%s signals=%s confidence=%.2f%n"
+                    .formatted(item.sourceAgent(), item.type(), item.artifactKind(), item.stance(),
+                            item.hypothesisIds(), item.evidenceGaps(), item.acceptanceCriteria(), item.summary(),
+                            compactExcerpt(item), item.signals(), item.confidence());
             if (builder.length() + line.length() > maxChars) {
                 int remain = Math.max(0, maxChars - builder.length());
                 builder.append(line, 0, Math.min(remain, line.length()));
@@ -43,5 +45,30 @@ public class InMemoryEvidenceBoard implements EvidenceBoard {
             builder.append(line);
         }
         return new EvidenceSummary(taskItems, builder.toString());
+    }
+
+    private String compactExcerpt(EvidenceItem item) {
+        if (item.excerpt() == null || item.excerpt().isBlank()) {
+            return "";
+        }
+        if (!"code".equals(item.type())) {
+            return "";
+        }
+        String[] lines = item.excerpt().split("\\R");
+        StringBuilder builder = new StringBuilder(" evidence=");
+        int count = 0;
+        for (String line : lines) {
+            if (line.matches(".*\\.java:\\d+.*") || line.contains("getConnection") || line.contains("close()")) {
+                if (count > 0) {
+                    builder.append(" | ");
+                }
+                builder.append(line.strip());
+                count++;
+            }
+            if (count >= 6 || builder.length() >= 900) {
+                break;
+            }
+        }
+        return count == 0 ? "" : builder.toString();
     }
 }

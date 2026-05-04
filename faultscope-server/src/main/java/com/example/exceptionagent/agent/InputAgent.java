@@ -18,6 +18,7 @@ public class InputAgent implements DiagnosisAgent {
         String input = context.input();
         String lower = input.toLowerCase(Locale.ROOT);
         String type = lower.contains("outofmemoryerror") ? "oom"
+                : lower.contains("abandon connection") || lower.contains("removeabandoned") ? "connection_pool_abandoned"
                 : lower.contains("transaction") || input.contains("事务") ? "transaction_timeout"
                 : "java_exception";
         String traceId = extract(input, Pattern.compile("traceId=([A-Za-z0-9_.:-]+)")).orElse("未识别");

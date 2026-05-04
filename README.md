@@ -7,35 +7,32 @@ FaultScope AI 是一个面向 Java 生产故障的根因分析智能体平台。
 ```text
 faultscope-ai
 ├── faultscope-server        # Spring Boot 后端和诊断编排引擎
-├── faultscope-web           # React/Vite 前端，通过 Maven 接入聚合构建
+├── faultscope-web           # React/Vite 前端，使用 npm 独立构建和运行
 └── faultscope-demo-service  # 真实 MySQL 锁等待超时 demo 服务
 ```
 
-根目录是 Maven 聚合工程，已在 `.mvn/maven.config` 固定本地 Maven 仓库：
+这只是一个普通目录，不是 Maven 聚合工程。后端和 demo 服务各自是独立 Maven 项目，前端用 `npm` 独立管理。各自的 Maven 本地仓库配置都固定在各自工程内的 `.mvn/maven.config`：
 
 ```bash
 -Dmaven.repo.local=/Users/sie/mavenRepository
 ```
 
-## 一键构建
+## 构建
+
+后端：
 
 ```bash
+cd faultscope-server
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-/private/tmp/apache-maven-3.9.11/bin/mvn clean package
+/private/tmp/apache-maven-3.9.11/bin/mvn test
 ```
 
-只构建后端：
+demo 服务：
 
 ```bash
+cd faultscope-demo-service
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-/private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-server test
-```
-
-只构建前端：
-
-```bash
-JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-/private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-web package
+/private/tmp/apache-maven-3.9.11/bin/mvn test
 ```
 
 ## 本地运行
@@ -52,15 +49,17 @@ podman compose -f podman-compose.yml up -d loki
 启动后端：
 
 ```bash
+cd faultscope-server
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-/private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-server spring-boot:run
+/private/tmp/apache-maven-3.9.11/bin/mvn spring-boot:run
 ```
 
 启动 demo 服务：
 
 ```bash
+cd faultscope-demo-service
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
-/private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-demo-service spring-boot:run
+/private/tmp/apache-maven-3.9.11/bin/mvn spring-boot:run
 ```
 
 demo 服务会连接本地 MySQL：
@@ -109,6 +108,23 @@ ai.api-key=replace-with-your-key
 ai.model=qwen-plus
 ```
 
+## 真实取证输入
+
+知识库目录默认读取：
+
+```properties
+knowledge.directory=../../faultscope-ai-workbench/demo
+```
+
+JVM/MAT 取证支持二选一：
+
+```properties
+jvm.mat-summary-file=/path/to/mat-summary.txt
+jvm.jcmd-pid=12345
+```
+
+如果这两项都不配置，工具 Agent 只会返回“未配置真实输入”，不会编造摘要。
+
 ## 代码检索
 
 `CodeAgent` 不依赖 GitLab/Gitee/GitHub MCP。配置仓库 URL 后，它会用标准 `git` 拉取指定版本到本地缓存，再扫描 Java 源码：
@@ -122,7 +138,9 @@ code-search.cache-dir=${user.home}/.faultscope/repos
 也可以指向本地 demo 仓库：
 
 ```bash
-/private/tmp/apache-maven-3.9.11/bin/mvn -pl faultscope-server spring-boot:run \
+cd faultscope-server
+JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home \
+/private/tmp/apache-maven-3.9.11/bin/mvn spring-boot:run \
   -Dspring-boot.run.arguments="--code-search.repo-url=file:///path/to/faultscope-demo-service --code-search.ref=main"
 ```
 

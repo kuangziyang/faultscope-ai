@@ -7,6 +7,7 @@ import java.nio.file.Path;
 @ConfigurationProperties(prefix = "code-search")
 public record CodeSearchProperties(
         String repoUrl,
+        String localPath,
         String ref,
         Path cacheDir,
         int maxFiles,
@@ -28,6 +29,18 @@ public record CodeSearchProperties(
     }
 
     public boolean enabled() {
+        return hasRepoUrl() || hasLocalPath();
+    }
+
+    public boolean hasRepoUrl() {
         return repoUrl != null && !repoUrl.isBlank();
+    }
+
+    public boolean hasLocalPath() {
+        return localPath != null && !localPath.isBlank();
+    }
+
+    public Path resolvedLocalPath() {
+        return Path.of(localPath);
     }
 }

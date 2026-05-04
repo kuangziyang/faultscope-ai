@@ -10,12 +10,17 @@ import com.example.exceptionagent.agent.LogAgent;
 import com.example.exceptionagent.agent.RedisAgent;
 import com.example.exceptionagent.agent.ReportAgent;
 import com.example.exceptionagent.agent.SupervisorAgent;
+import com.example.exceptionagent.agentscope.AgentScopeSupervisorRunner;
+import com.example.exceptionagent.agentscope.ReActDomainAgentRunner;
 import com.example.exceptionagent.llm.LlmClient;
-import com.example.exceptionagent.tool.DemoToolGateway;
-import com.example.exceptionagent.tool.GitCodeSearchTool;
 import com.example.exceptionagent.tool.CodeSearchProperties;
+import com.example.exceptionagent.tool.CommandRunner;
 import com.example.exceptionagent.tool.CommandWhitelist;
 import com.example.exceptionagent.tool.ContainerCliTool;
+import com.example.exceptionagent.tool.JvmDiagnosticTool;
+import com.example.exceptionagent.tool.JvmProperties;
+import com.example.exceptionagent.tool.KnowledgeSearchTool;
+import com.example.exceptionagent.tool.KnowledgeProperties;
 import com.example.exceptionagent.tool.LokiProperties;
 import com.example.exceptionagent.tool.LokiQueryTool;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,21 +28,30 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@EnableConfigurationProperties({CodeSearchProperties.class, LokiProperties.class})
+@EnableConfigurationProperties({
+        CodeSearchProperties.class,
+        LokiProperties.class,
+        KnowledgeProperties.class,
+        JvmProperties.class
+})
 public class AgentConfig {
 
     @Bean
-    AgentRegistry agentRegistry(LlmClient llmClient, DemoToolGateway tools, GitCodeSearchTool gitCodeSearchTool,
-                                ContainerCliTool containerCliTool, LokiQueryTool lokiQueryTool) {
+    AgentRegistry agentRegistry(LlmClient llmClient, CommandRunner commandRunner, CodeSearchProperties codeSearchProperties,
+                                ContainerCliTool containerCliTool, LokiQueryTool lokiQueryTool,
+                                KnowledgeSearchTool knowledgeSearchTool, JvmDiagnosticTool jvmDiagnosticTool,
+                                AgentCapabilityConfigService configService) {
+        ReActDomainAgentRunner reActRunner = new ReActDomainAgentRunner(llmClient, configService);
+        AgentScopeSupervisorRunner supervisorRunner = new AgentScopeSupervisorRunner(llmClient, configService);
         return new AgentRegistry(
                 new InputAgent(),
-                new SupervisorAgent(llmClient),
-                new KnowledgeAgent(tools),
-                new LogAgent(tools, lokiQueryTool),
-                new CodeAgent(tools, gitCodeSearchTool),
-                new DatabaseAgent(tools, containerCliTool),
-                new RedisAgent(tools, containerCliTool),
-                new JvmOomAgent(tools),
+                new SupervisorAgent(supervisorRunner),
+                new KnowledgeAgent(knowledgeSearchTool, reActRunner),
+                new LogAgent(lokiQueryTool, reActRunner),
+                new CodeAgent(commandRunner, codeSearchProperties, reActRunner),
+                new DatabaseAgent(containerCliTool, reActRunner),
+                new RedisAgent(containerCliTool, reActRunner),
+                new JvmOomAgent(jvmDiagnosticTool, reActRunner),
                 new ReportAgent(llmClient)
         );
     }

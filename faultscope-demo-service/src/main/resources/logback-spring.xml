@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <springProperty scope="context" name="LOKI_BASE_URL" source="loki.base-url" defaultValue="http://localhost:3100"/>
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="faultscope-demo-service"/>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level ${PID:-} --- [${APP_NAME}] [%thread] %logger{40} : %msg%n%ex</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="LOKI" class="com.example.demo.LogbackLokiAppender">
+        <lokiBaseUrl>${LOKI_BASE_URL}</lokiBaseUrl>
+        <app>${APP_NAME}</app>
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>ERROR</level>
+        </filter>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="LOKI"/>
+    </root>
+</configuration>

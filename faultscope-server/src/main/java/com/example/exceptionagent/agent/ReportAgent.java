@@ -24,13 +24,13 @@ public class ReportAgent implements DiagnosisAgent {
                 2. 关键证据
                 3. 修复建议
                 """, context.board().summary(context.task().id(), 6000).text());
-        return AgentOutput.of("报告已生成：" + compact(report), List.of(), List.of());
+        return AgentOutput.of("报告已生成：" + normalize(report), List.of(), List.of());
     }
 
-    private String compact(String text) {
+    private String normalize(String text) {
         if (text == null || text.isBlank()) {
             return "模型未返回报告";
         }
-        return text.length() > 260 ? text.substring(0, 260) + "..." : text;
+        return text.strip();
     }
 }

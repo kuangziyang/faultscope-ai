@@ -14,11 +14,26 @@ public class TaskDedup {
             return true;
         }
         Set<String> candidateAnchors = new LinkedHashSet<>(List.of(intentKey.split(" ")));
+        String normalizedAgent = normalizeAgent(candidate.targetAgent());
         for (String existing : existingIntentKeys) {
             Set<String> existingAnchors = new LinkedHashSet<>(List.of(existing.split(" ")));
-            if (hasOverlap(candidateAnchors, existingAnchors)) {
+            // Only consider duplicate if same agent AND has overlapping anchors
+            if (sameAgent(candidateAnchors, existingAnchors, normalizedAgent) && hasOverlap(candidateAnchors, existingAnchors)) {
                 return true;
             }
+        }
+        return false;
+    }
+
+    private boolean sameAgent(Set<String> candidateAnchors, Set<String> existingAnchors, String normalizedAgent) {
+        // Check if the existing anchors contain the FULL agent name
+        // normalizedAgent is like "log agent" or "code agent"
+        if (existingAnchors.contains(normalizedAgent)) {
+            return true;
+        }
+        // Also check combined form like "logagent"
+        if (existingAnchors.contains(normalizedAgent.replace(" ", ""))) {
+            return true;
         }
         return false;
     }

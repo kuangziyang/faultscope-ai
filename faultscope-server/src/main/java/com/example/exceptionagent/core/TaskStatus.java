@@ -7,6 +7,7 @@ public enum TaskStatus {
     COLLECTING_EVIDENCE,
     REASONING,
     REPORTING,
+    NEED_USER_INPUT,
     COMPLETED,
     FAILED
 }

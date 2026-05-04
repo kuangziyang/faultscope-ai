@@ -21,7 +21,7 @@ public class DemoProblemController {
     }
 
     @PostMapping("/reset")
-    ResponseEntity<Map<String, Object>> reset() {
+    ResponseEntity<Map<String, Object>> reset() throws SQLException {
         orderService.resetDemoData();
         return ResponseEntity.ok(Map.of(
                 "status", "RESET",
