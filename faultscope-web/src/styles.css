@@ -839,6 +839,32 @@ li {
   min-width: 0;
 }
 
+.evidence-chain-item {
+  background: var(--surface2);
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.evidence-chain-item .evidence-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.evidence-chain-item .evidence-summary {
+  font-size: 13px;
+  color: var(--text2);
+  margin: 0 0 4px 0;
+  line-height: 1.4;
+}
+
+.evidence-chain-item small {
+  font-size: 11px;
+  color: var(--text3);
+}
+
 .evidence-card h3 {
   font-size: 16px;
   letter-spacing: 0;

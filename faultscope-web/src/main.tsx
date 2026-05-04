@@ -79,6 +79,7 @@ type HypothesisRound = {
   index: number;
   commands: ToolTask[];
   toolRuns: AgentRun[];
+  evidence: EvidenceItem[];
   evaluation: HypothesisEvaluationView | null;
 };
 
@@ -89,6 +90,7 @@ type HypothesisAnalysis = {
   status: string;
   confidence: number | null;
   evidenceCount: number;
+  evidenceChain: EvidenceItem[];
   rounds: HypothesisRound[];
 };
 
@@ -650,6 +652,19 @@ function HypothesisAnalysisCard({
                   </article>
                 )) : <p className="muted-text">本轮尚未收到工具反馈。</p>}
               </div>
+              <div className="round-column">
+                <div className="section-label">证据链</div>
+                {round.evidence.length > 0 ? round.evidence.map((item, index) => (
+                  <article className="evidence-chain-item" key={`${item.id}-${index}`}>
+                    <div className="evidence-header">
+                      <strong>{item.sourceAgent}</strong>
+                      <span className={stanceClass(item)}>{item.stance || 'NEUTRAL'}</span>
+                    </div>
+                    <p className="evidence-summary">{item.summary}</p>
+                    {item.signals.length > 0 && <small>信号：{item.signals.join(', ')}</small>}
+                  </article>
+                )) : <p className="muted-text">当前假设暂无关联证据。</p>}
+              </div>
             </div>
             <div className="round-evaluation">
               <div className="section-label">阶段性判断</div>
@@ -827,7 +842,17 @@ function buildHypothesisAnalyses(result: AnalysisResult | null, evidenceGroups: 
       status: '待论证',
       confidence: null,
       evidenceCount: group.items.length,
+      evidenceChain: [],
       rounds: []
+    });
+  });
+
+  // 收集每个假设的证据链
+  const evidenceByHypothesis = new Map<string, EvidenceItem[]>();
+  result.evidence.filter(isEvidenceItem).forEach((item) => {
+    const ids = item.hypothesisIds?.length ? item.hypothesisIds : ['未绑定假设'];
+    ids.forEach((id) => {
+      evidenceByHypothesis.set(id, [...(evidenceByHypothesis.get(id) ?? []), item]);
     });
   });
 
@@ -905,6 +930,7 @@ function ensureHypothesisAnalysis(analyses: Map<string, HypothesisAnalysis>, id:
     status: '待论证',
     confidence: null,
     evidenceCount: 0,
+    evidenceChain: [],
     rounds: []
   };
   analyses.set(id, created);
@@ -920,6 +946,7 @@ function ensureOpenRound(analysis: HypothesisAnalysis) {
     index: analysis.rounds.length + 1,
     commands: [],
     toolRuns: [],
+    evidence: analysis.evidenceChain,
     evaluation: null
   };
   analysis.rounds.push(created);
