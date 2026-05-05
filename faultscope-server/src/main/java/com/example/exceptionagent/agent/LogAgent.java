@@ -43,7 +43,8 @@ public class LogAgent implements DiagnosisAgent {
                     你的任务只有一个：证明日志里是否存在能支撑当前假设的事实。
                     你需要自己决定短关键词、logger、selector、traceId、时间窗口相关词的组合。
                     你不能判断哪段代码未关闭，也不能输出跨域根因。
-                    最终只输出取证摘要：找到/未找到、关键日志事实、未找到项、建议下一步。
+                    最终只输出取证摘要：找到/未找到、本域立场、检索过程、关键日志事实、未找到项。
+                    不要输出“评判标准满足情况”或“建议下一步”，下一步由 Supervisor 自行判断。
                     不要复述 Loki 原始 JSON 或完整日志。
                     """, logToolkit.toolkit(), context, logToolkit.tools());
         }
@@ -54,12 +55,16 @@ public class LogAgent implements DiagnosisAgent {
                 context.task().id(), result.success(), signals.size(), result.output() == null ? 0 : result.output().length());
         if (result.success() && hasLokiEntries(result.output()) && !signals.isEmpty()) {
             EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "loki-http-query", "log",
+                    "NEUTRAL",
+                    List.of(), List.of(),
                     objective(context),
                     "真实 Loki 查询命中业务异常日志，任务：" + objective(context), trim(result.output(), 3000),
                     signals, 0.86);
             return AgentOutput.of("真实 Loki 日志取证完成：" + objective(context), List.of(evidence), List.of());
         }
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "logcli", "log",
+                "INSUFFICIENT",
+                List.of(), List.of(),
                 objective(context),
                 "真实 Loki 查询未命中或失败，任务：" + objective(context), trim(result.output(), 3000),
                 List.of("loki_query_failed"), 0.35);

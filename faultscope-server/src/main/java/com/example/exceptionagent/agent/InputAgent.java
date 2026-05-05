@@ -23,9 +23,14 @@ public class InputAgent implements DiagnosisAgent {
                 : "java_exception";
         String traceId = extract(input, Pattern.compile("traceId=([A-Za-z0-9_.:-]+)")).orElse("未识别");
         String service = extract(input, Pattern.compile("\\b([A-Za-z0-9-]+-service)\\b")).orElse("未识别");
+        String summary = "识别异常类型为 " + type + "，提取 traceId=" + traceId + "，疑似服务 " + service + "。";
+        String excerpt = input.length() > 500 ? input.substring(0, 500) + "..." : input;
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "parser", "input",
-                "识别异常类型为 " + type + "，提取 traceId=" + traceId + "，疑似服务 " + service + "。",
-                input, List.of(type, "traceId"), 0.92);
+                "NEUTRAL", List.<String>of(), List.<String>of(),
+                "解析输入异常",
+                summary,
+                excerpt,
+                List.of(type, "traceId"), 0.92);
         return AgentOutput.of("输入解析完成", List.of(evidence), List.of());
     }
 

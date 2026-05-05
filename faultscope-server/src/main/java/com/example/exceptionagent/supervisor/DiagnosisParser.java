@@ -20,13 +20,13 @@ public class DiagnosisParser {
         }
         try {
             JsonNode node = OBJECT_MAPPER.readTree(json);
-            String rootCause = text(node, "rootCause");
+            String rootCause = text(node, "rootCause", "root_cause");
             if (rootCause.isBlank()) {
-                return fallback("JSON 缺少 rootCause 字段", evidence, raw);
+                return fallback("JSON 缺少 rootCause/root_cause 字段", evidence, raw);
             }
             double confidence = clamp(node.path("confidence").asDouble(0.0));
-            List<String> repairSuggestions = readStringList(node.path("repairSuggestions"));
-            String reasoningNote = text(node, "reasoningNote");
+            List<String> repairSuggestions = readStringList(node, "repairSuggestions", "repair_suggestions", "fixDirection", "fix_direction");
+            String reasoningNote = text(node, "reasoningNote", "reasoning_note", "analysis", "summary");
             return FinalDiagnosis.of(
                     rootCause,
                     confidence,
@@ -46,6 +46,16 @@ public class DiagnosisParser {
         return raw.substring(start, end + 1);
     }
 
+    private List<String> readStringList(JsonNode node, String... fields) {
+        for (String field : fields) {
+            List<String> values = readStringList(node == null ? null : node.path(field));
+            if (!values.isEmpty()) {
+                return values;
+            }
+        }
+        return List.of();
+    }
+
     private List<String> readStringList(JsonNode node) {
         List<String> values = new ArrayList<>();
         if (node != null && node.isArray()) {
@@ -54,13 +64,21 @@ public class DiagnosisParser {
                     values.add(value.asText());
                 }
             }
+        } else if (node != null && node.isTextual() && !node.asText().isBlank()) {
+            values.add(node.asText());
         }
         return values;
     }
 
-    private String text(JsonNode node, String field) {
+    private String text(JsonNode node, String... fields) {
         if (node == null) return "";
-        return node.path(field).asText("");
+        for (String field : fields) {
+            String value = node.path(field).asText("");
+            if (!value.isBlank()) {
+                return value;
+            }
+        }
+        return "";
     }
 
     private double clamp(double value) {

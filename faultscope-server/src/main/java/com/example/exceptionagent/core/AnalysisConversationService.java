@@ -95,7 +95,8 @@ public class AnalysisConversationService {
                     result.task().withStatus(TaskStatus.NEED_USER_INPUT),
                     result.report(),
                     result.evidence(),
-                    result.agentRuns()
+                    result.agentRuns(),
+                    result.debugTraces()
             );
             assistantMessage = userInputRequest.question();
         }
@@ -129,7 +130,8 @@ public class AnalysisConversationService {
                 task,
                 new AnalysisReport("分析失败：" + e.getMessage(), 0.0, List.of(), List.of("查看后端运行日志定位失败原因"), ""),
                 latest == null ? List.of() : latest.evidence(),
-                latest == null ? List.of() : latest.agentRuns()
+                latest == null ? List.of() : latest.agentRuns(),
+                latest == null ? List.of() : latest.debugTraces()
         );
     }
 
@@ -194,10 +196,25 @@ public class AnalysisConversationService {
         if (codeMissing) {
             return new UserInputRequest(true, "我需要真实代码入口才能继续验证堆栈路径。请在 Agent 配置页为 CodeAgent 配置本地代码根目录，或在对话里提供 Git 仓库 URL、分支/tag/commit。");
         }
+        if (hasSupportedRootCause(result)) {
+            return new UserInputRequest(false, "");
+        }
         if (result.report().confidence() < 0.55) {
             return new UserInputRequest(true, "当前证据不足以确认根因。请补充 traceId、服务名、发生时间窗口，或相关代码仓库/日志查询配置。");
         }
         return new UserInputRequest(false, "");
+    }
+
+    private boolean hasSupportedRootCause(AnalysisResult result) {
+        boolean supportedHypothesis = result.agentRuns().stream()
+                .filter(run -> "SupervisorAgent".equals(run.agentName()))
+                .anyMatch(run -> run.summary().contains("论证结果：SUPPORTED")
+                        || "SUPPORTED".equalsIgnoreCase(run.status()));
+        if (supportedHypothesis) {
+            return true;
+        }
+        return result.evidence().stream()
+                .anyMatch(item -> "SUPPORTS".equalsIgnoreCase(item.stance()) && item.confidence() >= 0.65);
     }
 
     private String title(String input) {

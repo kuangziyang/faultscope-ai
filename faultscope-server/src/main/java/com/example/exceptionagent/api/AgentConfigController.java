@@ -193,7 +193,8 @@ public class AgentConfigController {
                                          String mcpServers,
                                          String skills) {
         add(items, agentName, "enabled", "true", "是否启用该 Agent", false);
-        add(items, agentName, "maxToolSteps", "4", "单轮自主取证最多工具步数", false);
+        add(items, agentName, "maxToolSteps", "KnowledgeAgent".equals(agentName) ? "2" : "4",
+                "单轮自主取证最多工具步数；KnowledgeAgent 会限制为一次知识检索加一次摘要输出", false);
         add(items, agentName, "systemPrompt", "", "可选；覆盖或补充该 Agent 的系统提示词", false);
         add(items, agentName, "tools", tools, "JSON 数组；该 Agent 可使用的 CLI、Tool 或内部工具名", false);
         add(items, agentName, "mcpServers", mcpServers, "JSON 数组；该 Agent 可连接的 MCP server 配置或名称", false);

@@ -52,11 +52,19 @@ public class DatabaseAgent implements DiagnosisAgent {
             String output = formatCommandOutput(commands, results);
             List<String> signals = detectSignals(toolTaskText(context) + "\n" + output);
             EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "mysql-container-cli", "database",
-                    "真实 MySQL CLI 取证完成，任务：" + objective(context), trim(output, 3500), signals, 0.80);
+                    "NEUTRAL", List.<String>of(), List.<String>of(),
+                    "真实 MySQL CLI 取证完成，任务：" + objective(context),
+                    trim(output, 3500),
+                    trim(output, 500),
+                    signals, 0.80);
             return AgentOutput.of("真实 MySQL 取证完成：" + objective(context), List.of(evidence), List.of());
         }
+        String failedOutput = formatCommandOutput(commands, results);
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "mysql-cli", "database",
-                "真实 MySQL CLI 查询失败，任务：" + objective(context), formatCommandOutput(commands, results),
+                "INSUFFICIENT", List.<String>of(), List.<String>of(),
+                "真实 MySQL CLI 查询失败，任务：" + objective(context),
+                failedOutput,
+                trim(failedOutput, 500),
                 List.of("mysql_query_failed"), 0.35);
         return AgentOutput.of("MySQL 真实取证失败", List.of(evidence), List.of());
     }

@@ -16,6 +16,8 @@ import com.example.exceptionagent.evidence.InMemoryEvidenceBoard;
 import com.example.exceptionagent.llm.MockLlmClient;
 import com.example.exceptionagent.model.AgentRun;
 import com.example.exceptionagent.model.AnalysisTask;
+import com.example.exceptionagent.model.EvidenceItem;
+import com.example.exceptionagent.model.HypothesisEvaluation;
 import com.example.exceptionagent.tool.CodeSearchProperties;
 import com.example.exceptionagent.tool.CommandRunner;
 import com.example.exceptionagent.tool.CommandWhitelist;
@@ -146,6 +148,62 @@ class AnalysisConversationServiceTest {
         assertThat(completed.session().status()).isEqualTo("COMPLETED");
         assertThat(completed.analysis().report().rootCause()).isEqualTo("后台分析完成");
         assertThat(completed.messages()).extracting("role").containsExactly("USER", "ASSISTANT");
+    }
+
+    @Test
+    void doesNotAskForUserInputWhenHypothesisIsAlreadySupportedEvenIfFinalReportConfidenceFallbacks() {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                "jdbc:h2:mem:conversation_supported_h_test;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        dataSource.setDriverClassName("org.h2.Driver");
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        new DatabaseInitializer(jdbcTemplate).run(new DefaultApplicationArguments());
+        AnalysisService supportedAnalysisService = new AnalysisService(null, null, null) {
+            @Override
+            public AnalysisResult analyze(String input, String sessionId, AnalysisProgressListener progressListener) {
+                AnalysisTask task = AnalysisTask.created(input).withStatus(TaskStatus.COMPLETED);
+                EvidenceItem evidence = new EvidenceItem(
+                        "e1", task.id(), "CodeAgent", "agentscope-shell-tool", "code",
+                        "SUPPORTS", List.of("缺少资源释放事实"), List.of("找到未关闭连接路径"),
+                        "检查 OrderService.resetDemoData 是否关闭 Connection",
+                        "CodeAgent 找到 OrderService.java:32 附近存在 getConnection 且未发现 close/try-with-resources/finally 清理路径",
+                        "OrderService.java:32 dataSource.getConnection();",
+                        List.of("real_code_shell", "connection_not_closed"),
+                        List.of("H2"),
+                        0.86,
+                        java.time.Instant.now()
+                );
+                AnalysisResult result = new AnalysisResult(
+                        task,
+                        new com.example.exceptionagent.model.AnalysisReport(
+                                "模型未返回可解析最终归因",
+                                0.30,
+                                List.of("CodeAgent：" + evidence.summary()),
+                                List.of("补充完整异常信息"),
+                                "总控推理摘要：模型返回 JSON 字段解析失败"
+                        ),
+                        List.of(evidence),
+                        List.of(AgentRun.hypothesisEvaluation(HypothesisEvaluation.of(
+                                "H2", "SUPPORTED", 0.86, true, List.of(), "H2 已被 CodeAgent 根因证据支持"
+                        )))
+                );
+                progressListener.onProgress(result);
+                return result;
+            }
+        };
+        AnalysisConversationService conversationService = new AnalysisConversationService(
+                jdbcTemplate,
+                supportedAnalysisService,
+                Executors.newSingleThreadExecutor()
+        );
+
+        ConversationResult started = conversationService.start("DruidDataSource abandon connection");
+        ConversationResult completed = waitUntilFinished(conversationService, started.session().id());
+
+        assertThat(completed.needsUserInput()).isFalse();
+        assertThat(completed.session().status()).isEqualTo("COMPLETED");
+        assertThat(completed.analysis().task().status()).isEqualTo(TaskStatus.COMPLETED);
+        assertThat(completed.messages()).extracting("role").containsExactly("USER", "ASSISTANT");
+        assertThat(completed.messages().getLast().content()).isEqualTo("模型未返回可解析最终归因");
     }
 
     private ConversationResult waitUntilFinished(AnalysisConversationService conversationService, String sessionId) {

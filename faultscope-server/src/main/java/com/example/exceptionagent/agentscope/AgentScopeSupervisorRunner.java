@@ -26,19 +26,23 @@ public class AgentScopeSupervisorRunner {
     }
 
     public String plan(String systemPrompt, String userPrompt, AgentContext context) {
-        return call(systemPrompt, userPrompt);
+        return call(systemPrompt, userPrompt, "LLM_PLAN", "总控计划模型调用");
+    }
+
+    public String routeKnowledge(String systemPrompt, String userPrompt, AgentContext context) {
+        return call(systemPrompt, userPrompt, "LLM_KNOWLEDGE_ROUTING", "总控知识检索路由模型调用");
     }
 
     public String diagnose(String systemPrompt, String userPrompt, AgentContext context) {
-        return call(systemPrompt, userPrompt);
+        return call(systemPrompt, userPrompt, "LLM_DIAGNOSIS", "总控最终归因模型调用");
     }
 
-    private String call(String systemPrompt, String userPrompt) {
+    private String call(String systemPrompt, String userPrompt, String tracePhase, String traceAction) {
         ReActAgent agent = ReActAgent.builder()
                 .name("SupervisorAgent")
                 .description("FaultScope 总控推理 Agent")
                 .sysPrompt(supervisorPrompt(systemPrompt))
-                .model(new FaultScopeLlmModel(modelName(), llmClient))
+                .model(new FaultScopeLlmModel(modelName(), llmClient, "SupervisorAgent", tracePhase, traceAction))
                 .toolkit(new Toolkit())
                 .memory(new InMemoryMemory())
                 .maxIters(maxIters())
@@ -58,8 +62,8 @@ public class AgentScopeSupervisorRunner {
 
                 运行约束：
                 - 你是 AgentScope ReActAgent 创建的总控 Agent。
-                - 工具 Agent 会由外层编排器按你的 JSON 计划执行；你本轮只负责推理和输出结构化决策。
-                - 不要把领域场景写死成固定结论，必须基于用户输入和 EvidenceBoard 自主判断。
+                - 工具 Agent 会由外层编排器按你的计划执行；你本轮只负责输出结构化决策。
+                - 本段只说明运行环境；计划规则、输出格式和 Agent 能力边界以主系统提示词为准。
 
                 Agent 配置：
                 model=%s

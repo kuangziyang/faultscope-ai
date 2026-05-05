@@ -32,10 +32,9 @@ public class InMemoryEvidenceBoard implements EvidenceBoard {
         List<EvidenceItem> taskItems = new ArrayList<>(list(taskId));
         StringBuilder builder = new StringBuilder();
         for (EvidenceItem item : taskItems) {
-            // 给 LLM 的摘要保留产物类型和证据立场，避免把“执行记录”误判为“支持证据”。
-            String line = "- [%s/%s/%s/%s] hypotheses=%s gaps=%s criteria=%s %s%s signals=%s confidence=%.2f%n"
-                    .formatted(item.sourceAgent(), item.type(), item.artifactKind(), item.stance(),
-                            item.hypothesisIds(), item.evidenceGaps(), item.acceptanceCriteria(), item.summary(),
+            String line = "- [%s/%s/%s] hypotheses=%s gaps=%s criteria=%s task=%s result=%s%s signals=%s confidence=%.2f%n"
+                    .formatted(item.sourceAgent(), item.type(), item.stance(),
+                            item.hypothesisIds(), item.evidenceGaps(), item.acceptanceCriteria(), item.task(), item.summary(),
                             compactExcerpt(item), item.signals(), item.confidence());
             if (builder.length() + line.length() > maxChars) {
                 int remain = Math.max(0, maxChars - builder.length());

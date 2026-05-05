@@ -2,18 +2,22 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Activity,
+  BookOpen,
   BrainCircuit,
   Database,
   Edit3,
+  Bug,
   FileSearch,
   GitBranch,
   Loader2,
   MessageSquare,
+  Plus,
   Save,
   Send,
   Server,
   Settings,
   ShieldCheck,
+  Trash2,
   X
 } from 'lucide-react';
 import './styles.css';
@@ -23,7 +27,6 @@ type EvidenceItem = {
   sourceAgent: string;
   sourceTool: string;
   type: string;
-  artifactKind?: string;
   stance?: string;
   evidenceGaps?: string[];
   acceptanceCriteria?: string[];
@@ -104,6 +107,40 @@ type AnalysisResult = {
   };
   evidence: EvidenceItem[];
   agentRuns: AgentRun[];
+  debugTraces: DebugTraceEvent[];
+};
+
+type DebugTraceEvent = {
+  id: string;
+  phase: string;
+  agentName: string;
+  action: string;
+  inputPreview: string;
+  outputPreview: string;
+  fullInput: string;
+  fullOutput: string;
+  elapsedMs: number;
+  status: string;
+  error: string;
+  createdAt: string;
+};
+
+type AgentDebugRequest = {
+  targetAgent: string;
+  taskKind: string;
+  objective: string;
+  queries: string[];
+  expectedSignals: string[];
+  hypothesisIds: string[];
+  evidenceGaps: string[];
+  acceptanceCriteria: string[];
+  input: string;
+};
+
+type AgentDebugResult = {
+  summary: string;
+  evidence: EvidenceItem[];
+  debugTraces: DebugTraceEvent[];
 };
 
 type AnalysisMessage = {
@@ -129,6 +166,42 @@ type AgentConfigItem = {
   secret: boolean;
 };
 
+type PromptTemplateItem = {
+  templateKey: string;
+  title: string;
+  description: string;
+  resourcePath: string;
+  content: string;
+};
+
+type KnowledgeDocument = {
+  id: number | null;
+  title: string;
+  tags: string;
+  summary: string;
+  symptoms: string;
+  mechanisms: string;
+  hypotheses: string;
+  evidenceGaps: string;
+  investigationSteps: string;
+  acceptanceCriteria: string;
+  antiPatterns: string;
+  content: string;
+  enabled: boolean;
+};
+
+type DetailView = {
+  title: string;
+  subtitle: string;
+  badge?: string;
+  sections: Array<{
+    title: string;
+    body?: string;
+    items?: string[];
+    code?: string;
+  }>;
+};
+
 const sample = `2026-05-03T20:23:31.007+08:00 ERROR 52812 --- [faultscope-demo-service] [troy-2066315072] com.alibaba.druid.pool.DruidDataSource   : abandon connection, owner thread: http-nio-8090-exec-1, open stackTrace
 at com.alibaba.druid.pool.DruidDataSource.getConnection(DruidDataSource.java:1352)
 at com.example.order.OrderService.resetDemoData(OrderService.java:32)`;
@@ -145,16 +218,20 @@ const iconFor = (agent: string) => {
 
 function App() {
   const [activeTab, setActiveTab] = useState<'analysis' | 'config'>('analysis');
+  const [configView, setConfigView] = useState<'agents' | 'prompts' | 'knowledge'>('agents');
   const [input, setInput] = useState(sample);
   const [conversation, setConversation] = useState<ConversationResult | null>(null);
   const [configs, setConfigs] = useState<AgentConfigItem[]>([]);
+  const [promptTemplates, setPromptTemplates] = useState<PromptTemplateItem[]>([]);
+  const [knowledgeDocuments, setKnowledgeDocuments] = useState<KnowledgeDocument[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [configMessage, setConfigMessage] = useState('');
   const [editingAgent, setEditingAgent] = useState<string | null>(null);
-  const [detailItem, setDetailItem] = useState<EvidenceItem | null>(null);
-  const [showReport, setShowReport] = useState(false);
+  const [detailView, setDetailView] = useState<DetailView | null>(null);
+  const [showDebug, setShowDebug] = useState(false);
+  const [showAgentDebug, setShowAgentDebug] = useState(false);
 
   const result = conversation?.analysis ?? null;
   const evidenceGroups = useMemo(() => buildEvidenceGroups(result), [result]);
@@ -164,6 +241,8 @@ function App() {
 
   useEffect(() => {
     loadConfigs();
+    loadPromptTemplates();
+    loadKnowledgeDocuments();
   }, []);
 
   useEffect(() => {
@@ -229,6 +308,74 @@ function App() {
     }
   }
 
+  async function loadPromptTemplates() {
+    try {
+      const response = await fetch('/api/prompt-templates');
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setPromptTemplates(await response.json());
+    } catch (err) {
+      setConfigMessage(err instanceof Error ? `Prompt 加载失败：${err.message}` : 'Prompt 加载失败');
+    }
+  }
+
+  async function savePromptTemplates() {
+    setSaving(true);
+    setConfigMessage('');
+    try {
+      const response = await fetch('/api/prompt-templates', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: promptTemplates })
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setPromptTemplates(await response.json());
+      setConfigMessage('Prompt 模板已保存，下一轮模型调用会读取数据库模板。');
+    } catch (err) {
+      setConfigMessage(err instanceof Error ? `Prompt 保存失败：${err.message}` : 'Prompt 保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function loadKnowledgeDocuments() {
+    try {
+      const response = await fetch('/api/knowledge-documents');
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const items = await response.json();
+      setKnowledgeDocuments(items.map(normalizeKnowledgeDocument));
+    } catch (err) {
+      setConfigMessage(err instanceof Error ? `知识库加载失败：${err.message}` : '知识库加载失败');
+    }
+  }
+
+  async function saveKnowledgeDocuments() {
+    setSaving(true);
+    setConfigMessage('');
+    try {
+      const response = await fetch('/api/knowledge-documents', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: knowledgeDocuments })
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const items = await response.json();
+      setKnowledgeDocuments(items.map(normalizeKnowledgeDocument));
+      setConfigMessage('知识库已保存，下一轮总控生成假设前会检索启用文档。');
+    } catch (err) {
+      setConfigMessage(err instanceof Error ? `知识库保存失败：${err.message}` : '知识库保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function submit() {
     setLoading(true);
     setError('');
@@ -257,6 +404,43 @@ function App() {
     setConfigs((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, value } : item));
   }
 
+  function updatePromptTemplate(index: number, content: string) {
+    setPromptTemplates((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, content } : item));
+  }
+
+  function updateKnowledgeDocument(index: number, patch: Partial<KnowledgeDocument>) {
+    setKnowledgeDocuments((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...patch } : item));
+  }
+
+  function addKnowledgeDocument() {
+    setKnowledgeDocuments((current) => [
+      {
+        id: null,
+        title: '新知识条目',
+        tags: 'java,故障排查',
+        summary: '',
+        symptoms: '',
+        mechanisms: '',
+        hypotheses: '',
+        evidenceGaps: '',
+        investigationSteps: '',
+        acceptanceCriteria: '',
+        antiPatterns: '',
+        content: '',
+        enabled: true
+      },
+      ...current
+    ]);
+  }
+
+  async function deleteKnowledgeDocument(index: number) {
+    const document = knowledgeDocuments[index];
+    if (document?.id) {
+      await fetch(`/api/knowledge-documents/${document.id}`, { method: 'DELETE' });
+    }
+    setKnowledgeDocuments((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  }
+
   const editingItems = editingAgent ? groupedConfigs[editingAgent] ?? [] : [];
 
   return (
@@ -274,6 +458,14 @@ function App() {
           <button className={activeTab === 'config' ? 'tab active' : 'tab'} onClick={() => setActiveTab('config')}>
             <Settings size={16} />
             Agent 配置
+          </button>
+          <button className="tab" onClick={() => setShowDebug(true)}>
+            <Bug size={16} />
+            Debug
+          </button>
+          <button className="tab" onClick={() => setShowAgentDebug(true)}>
+            <BrainCircuit size={16} />
+            子Agent调试
           </button>
           <div className="status-pill">{conversation?.session.status ?? 'READY'}</div>
         </div>
@@ -305,14 +497,16 @@ function App() {
               {error && <div className="error">{error}</div>}
             </div>
 
-            <div className="panel trace-panel">
-              <div className="panel-title">假设论证</div>
+            <div className="panel reasoning-panel">
+              <div className="panel-title">假设论证工作台</div>
+              <ProgressRail result={result} isRunning={isRunning} />
               <div className="trace-scroll">
                 <div className="hypothesis-analysis-list">
                   {hypothesisAnalyses.map((hypothesis, index) => (
                     <HypothesisAnalysisCard
                       hypothesis={hypothesis}
                       defaultOpen={index === 0}
+                      onDetail={setDetailView}
                       key={hypothesis.id}
                     />
                   ))}
@@ -321,191 +515,108 @@ function App() {
                 </div>
               </div>
             </div>
+          </section>
 
-            <div className="panel report-panel">
+          <section className="report-band">
+            <div className="panel report-summary-panel">
               <div className="panel-title">根因报告</div>
               {result ? (
-                <div className="report-summary">
-                  <div className="confidence">{Math.round(result.report.confidence * 100)}%</div>
-                  <h2>{result.report.rootCause}</h2>
-                  <button className="report-button" onClick={() => setShowReport(true)}>
+                <div className="analysis-summary-card">
+                  <div className="analysis-summary-head">
+                    <div className="analysis-confidence">{Math.round(result.report.confidence * 100)}%</div>
+                    <div className="analysis-summary-copy">
+                      <strong>{result.report.rootCause}</strong>
+                      <p>{result.report.reportSummary || '报告摘要生成中。'}</p>
+                    </div>
+                  </div>
+                  <button className="report-button" onClick={() => setDetailView(reportDetail(result))}>
                     查看完整报告
                   </button>
                 </div>
               ) : (
-                <div className="empty">报告将在分析完成后生成</div>
+                <div className="empty compact">报告将在分析完成后生成</div>
               )}
             </div>
           </section>
 
-          <section className="evidence-band">
-            <div className="panel evidence-panel">
-              <div className="panel-title">证据板</div>
-              <div className="evidence-list">
-                {evidenceGroups.map((group) => (
-                  <section className="hypothesis-evidence-group" key={group.id}>
-                    <div className="hypothesis-group-head">
-                      <strong>{group.id}</strong>
-                      <span>{group.title}</span>
-                      <b>{group.priorityLabel}</b>
-                      <em>{group.items.length} 条有效证据</em>
-                    </div>
-                    <div className="hypothesis-evidence-items">
-                      {group.items.length > 0 ? group.items.map((item) => (
-                        <article className="evidence-card" key={item.id}>
-                          <div className="evidence-head">
-                            <div className="evidence-agent">
-                              <span className="trace-icon">{iconFor(item.sourceAgent)}</span>
-                              <span>{item.sourceAgent}</span>
-                            </div>
-                            <strong>{item.sourceTool} · {Math.round(item.confidence * 100)}%</strong>
-                          </div>
-                          <div className="hypothesis-row">
-                            <span>归属假设</span>
-                            {hypothesisIds(item).map((id) => <strong className="hypothesis-chip" key={id}>{id}</strong>)}
-                            <strong className={stanceClass(item)}>{stanceLabel(item.stance)}</strong>
-                          </div>
-                          <div className="evidence-columns">
-                            <EvidenceField label="总控下达的任务" value={evidenceTask(item)} />
-                            <EvidenceField label="证据判断" value={evidenceResult(item)} strong />
-                          </div>
-                          {(item.evidenceGaps?.length ?? 0) > 0 && <EvidenceField label="证据缺口" value={item.evidenceGaps!.join('、')} />}
-                          {(item.acceptanceCriteria?.length ?? 0) > 0 && <EvidenceField label="命中标准" value={item.acceptanceCriteria!.join('、')} />}
-                          <div className="signals">
-                            {item.signals.map((signal) => <span key={signal}>{signal}</span>)}
-                          </div>
-                          <button className="detail-button" onClick={() => setDetailItem(item)}>
-                            查看关键详情
-                          </button>
-                        </article>
-                      )) : (
-                        <div className="empty-evidence">当前假设还没有形成有效证据，只有执行记录不会进入证据板。</div>
-                      )}
-                    </div>
-                  </section>
-                ))}
-                {(result?.evidence ?? []).filter(isEvidenceItem).length === 0 && <div className="empty">等待满足命中标准的有效证据</div>}
-              </div>
-            </div>
-          </section>
-          {detailItem && (
-            <div className="modal-backdrop" role="presentation" onMouseDown={() => setDetailItem(null)}>
-              <section className="evidence-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
-                <div className="modal-head">
-                  <div className="agent-name">
-                    <span className="trace-icon">{iconFor(detailItem.sourceAgent)}</span>
-                    <div>
-                      <strong>{detailItem.sourceAgent} 证据详情</strong>
-                      <small>{detailItem.sourceTool} · {hypothesisLabel(detailItem)}</small>
-                    </div>
-                  </div>
-                  <button className="close-button" onClick={() => setDetailItem(null)} aria-label="关闭">
-                    <X size={18} />
-                  </button>
-                </div>
-                <div className="modal-body evidence-modal-body">
-                  <EvidenceField label="总控下达的任务" value={evidenceTask(detailItem)} />
-                  <EvidenceField label="证据判断" value={detailItem.summary} strong />
-                  {(detailItem.evidenceGaps?.length ?? 0) > 0 && <EvidenceField label="证据缺口" value={detailItem.evidenceGaps!.join('、')} />}
-                  {(detailItem.acceptanceCriteria?.length ?? 0) > 0 && <EvidenceField label="命中标准" value={detailItem.acceptanceCriteria!.join('、')} />}
-                  <div className="section-label">关键详情</div>
-                  <pre className="detail-pre">{detailItem.excerpt || '该证据没有返回更多详情。'}</pre>
-                  <div className="section-label">证据信号</div>
-                  <div className="signals">
-                    {detailItem.signals.map((signal) => <span key={signal}>{signal}</span>)}
-                  </div>
-                </div>
-              </section>
-            </div>
-          )}
-          {showReport && result && (
-            <div className="modal-backdrop" role="presentation" onMouseDown={() => setShowReport(false)}>
-              <section className="report-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
-                <div className="modal-head">
-                  <div className="agent-name">
-                    <div>
-                      <strong>根因分析报告</strong>
-                      <small>置信度：{Math.round(result.report.confidence * 100)}%</small>
-                    </div>
-                  </div>
-                  <button className="close-button" onClick={() => setShowReport(false)} aria-label="关闭">
-                    <X size={18} />
-                  </button>
-                </div>
-                <div className="modal-body">
-                  <h2>{result.report.rootCause}</h2>
-                  {result.report.reportSummary && (
-                    <>
-                      <div className="section-label">推理摘要</div>
-                      <pre className="report-summary">{result.report.reportSummary}</pre>
-                    </>
-                  )}
-                  <div className="section-label">证据链</div>
-                  <ul className="evidence-chain-list">
-                    {result.report.evidenceChain.map((item, index) => (
-                      <li key={index}>{item}</li>
-                    ))}
-                  </ul>
-                  <div className="section-label">修复建议</div>
-                  <ul>
-                    {result.report.repairSuggestions.map((item, index) => (
-                      <li key={index}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              </section>
-            </div>
-          )}
+          <DetailDrawer detail={detailView} onClose={() => setDetailView(null)} />
         </>
       ) : (
         <section className="config-shell">
           <div className="panel config-toolbar">
             <div>
-              <div className="panel-title">Agent 能力配置</div>
-              <p>这些配置持久化在 MySQL。总控决定查什么，领域 Agent 根据 tools、MCP、skills 自主规划怎么查。</p>
+              <div className="panel-title">{configTitle(configView)}</div>
+              <p>{configDescription(configView)}</p>
             </div>
-            <button onClick={saveConfigs} disabled={saving}>
+            <button onClick={configView === 'agents' ? saveConfigs : configView === 'prompts' ? savePromptTemplates : saveKnowledgeDocuments} disabled={saving}>
               {saving ? <Loader2 className="spin" size={17} /> : <Save size={17} />}
-              保存配置
+              保存{configView === 'agents' ? '配置' : configView === 'prompts' ? 'Prompt' : '知识库'}
+            </button>
+          </div>
+          <div className="config-mode-tabs panel">
+            <button className={configView === 'agents' ? 'mode-tab active' : 'mode-tab'} onClick={() => setConfigView('agents')}>
+              <Settings size={16} />
+              Agent 配置
+            </button>
+            <button className={configView === 'prompts' ? 'mode-tab active' : 'mode-tab'} onClick={() => setConfigView('prompts')}>
+              <FileSearch size={16} />
+              Prompt 模板
+            </button>
+            <button className={configView === 'knowledge' ? 'mode-tab active' : 'mode-tab'} onClick={() => setConfigView('knowledge')}>
+              <BookOpen size={16} />
+              知识库
             </button>
           </div>
           {configMessage && <div className="config-message">{configMessage}</div>}
-          <div className="agent-table panel">
-            <div className="agent-table-head">
-              <span>Agent</span>
-              <span>状态</span>
-              <span>模型</span>
-              <span>工具 / MCP / Skills</span>
-              <span>操作</span>
-            </div>
-            {Object.entries(groupedConfigs).map(([agentName, items]) => (
-              <div className="agent-row" key={agentName}>
-                <div className="agent-name">
-                  <span className="trace-icon">{iconFor(agentName)}</span>
-                  <div>
-                    <strong>{agentName}</strong>
-                    <small>{agentSummary(agentName)}</small>
-                  </div>
-                </div>
-                <span className={valueOf(items, 'enabled') === 'false' ? 'state-pill off' : 'state-pill on'}>
-                  {valueOf(items, 'enabled') === 'false' ? '停用' : '启用'}
-                </span>
-                <div className="agent-model">
-                  <span>{agentName === 'Model' ? valueOf(items, 'provider') : '使用全局模型'}</span>
-                  <small>{agentName === 'Model' ? valueOf(items, 'model') : '由 Model 配置统一控制'}</small>
-                </div>
-                <div className="capability-counts">
-                  <span>Tools {jsonCount(valueOf(items, 'tools'))}</span>
-                  <span>MCP {jsonCount(valueOf(items, 'mcpServers'))}</span>
-                  <span>Skills {jsonCount(valueOf(items, 'skills'))}</span>
-                </div>
-                <button className="icon-button" onClick={() => setEditingAgent(agentName)}>
-                  <Edit3 size={16} />
-                  编辑
-                </button>
+          {configView === 'agents' && (
+            <div className="agent-table panel">
+              <div className="agent-table-head">
+                <span>Agent</span>
+                <span>状态</span>
+                <span>模型</span>
+                <span>工具 / MCP / Skills</span>
+                <span>操作</span>
               </div>
-            ))}
-          </div>
+              {Object.entries(groupedConfigs).map(([agentName, items]) => (
+                <div className="agent-row" key={agentName}>
+                  <div className="agent-name">
+                    <span className="trace-icon">{iconFor(agentName)}</span>
+                    <div>
+                      <strong>{agentName}</strong>
+                      <small>{agentSummary(agentName)}</small>
+                    </div>
+                  </div>
+                  <span className={valueOf(items, 'enabled') === 'false' ? 'state-pill off' : 'state-pill on'}>
+                    {valueOf(items, 'enabled') === 'false' ? '停用' : '启用'}
+                  </span>
+                  <div className="agent-model">
+                    <span>{agentName === 'Model' ? valueOf(items, 'provider') : '使用全局模型'}</span>
+                    <small>{agentName === 'Model' ? valueOf(items, 'model') : '由 Model 配置统一控制'}</small>
+                  </div>
+                  <div className="capability-counts">
+                    <span>Tools {jsonCount(valueOf(items, 'tools'))}</span>
+                    <span>MCP {jsonCount(valueOf(items, 'mcpServers'))}</span>
+                    <span>Skills {jsonCount(valueOf(items, 'skills'))}</span>
+                  </div>
+                  <button className="icon-button" onClick={() => setEditingAgent(agentName)}>
+                    <Edit3 size={16} />
+                    编辑
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {configView === 'prompts' && (
+            <PromptTemplateManager templates={promptTemplates} onChange={updatePromptTemplate} />
+          )}
+          {configView === 'knowledge' && (
+            <KnowledgeManager
+              documents={knowledgeDocuments}
+              onAdd={addKnowledgeDocument}
+              onChange={updateKnowledgeDocument}
+              onDelete={deleteKnowledgeDocument}
+            />
+          )}
           {editingAgent && (
             <div className="modal-backdrop" role="presentation" onMouseDown={() => setEditingAgent(null)}>
               <section className="agent-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
@@ -540,12 +651,35 @@ function App() {
           )}
         </section>
       )}
+      <DebugTraceDialog
+        open={showDebug}
+        result={result}
+        onClose={() => setShowDebug(false)}
+        onDetail={setDetailView}
+      />
+      <AgentDebugDialog
+        open={showAgentDebug}
+        onClose={() => setShowAgentDebug(false)}
+        onDetail={setDetailView}
+      />
     </main>
   );
 }
 
 const basicKeys = new Set(['enabled', 'maxToolSteps', 'systemPrompt']);
 const capabilityKeys = new Set(['tools', 'mcpServers', 'skills']);
+
+function configTitle(view: 'agents' | 'prompts' | 'knowledge') {
+  if (view === 'prompts') return 'Prompt 模板管理';
+  if (view === 'knowledge') return '知识库管理';
+  return 'Agent 能力配置';
+}
+
+function configDescription(view: 'agents' | 'prompts' | 'knowledge') {
+  if (view === 'prompts') return '总控计划、假设评估、最终归因的提示词持久化在 MySQL，保存后下一轮模型调用生效。';
+  if (view === 'knowledge') return '总控生成假设前会检索启用的知识条目，用于补充业界常见原因和排查原则。';
+  return '这些配置持久化在 MySQL。总控决定查什么，领域 Agent 根据 tools、MCP、skills 自主规划怎么查。';
+}
 
 function ConfigSection({
   title,
@@ -589,6 +723,332 @@ function ConfigSection({
   );
 }
 
+function PromptTemplateManager({
+  templates,
+  onChange
+}: {
+  templates: PromptTemplateItem[];
+  onChange: (index: number, content: string) => void;
+}) {
+  const [editingAgent, setEditingAgent] = useState<string | null>(null);
+  const groups = groupPromptTemplates(templates);
+  const editingItems = editingAgent ? groups[editingAgent] ?? [] : [];
+  return (
+    <div className="prompt-template-list">
+      {Object.entries(groups).map(([agentName, items]) => (
+        <section className="panel prompt-agent-row" key={agentName}>
+          <div className="prompt-agent-title compact">
+            <span className="trace-icon">{iconFor(agentName)}</span>
+            <div>
+              <strong>{agentName}</strong>
+              <small>{agentName === 'SupervisorAgent' ? '总控推理、计划、评估和归因模板' : '领域取证 Agent 系统提示词'}</small>
+            </div>
+          </div>
+          <div className="prompt-agent-meta">
+            <span>{items.length} 个模板</span>
+            <small>{items.map(({ template }) => template.templateKey).join('、')}</small>
+          </div>
+          <button className="icon-button" onClick={() => setEditingAgent(agentName)}>
+            <Edit3 size={16} />
+            编辑
+          </button>
+        </section>
+      ))}
+      {templates.length === 0 && <div className="empty panel">暂无 Prompt 模板</div>}
+      {editingAgent && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setEditingAgent(null)}>
+          <section className="agent-modal prompt-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div className="agent-name">
+                <span className="trace-icon">{iconFor(editingAgent)}</span>
+                <div>
+                  <strong>{editingAgent}</strong>
+                  <small>{editingItems.length} 个 Prompt 模板</small>
+                </div>
+              </div>
+              <button className="close-button" onClick={() => setEditingAgent(null)} aria-label="关闭">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body prompt-modal-body">
+              {editingItems.map(({ template, index }) => (
+                <section className="prompt-template-card" key={template.templateKey}>
+                  <div className="prompt-template-head">
+                    <div>
+                      <strong>{template.title}</strong>
+                      <small>{template.templateKey} · {template.resourcePath}</small>
+                    </div>
+                    <span>{template.description}</span>
+                  </div>
+                  <textarea
+                    className="config-textarea prompt-template-editor"
+                    value={template.content}
+                    onChange={(event) => onChange(index, event.target.value)}
+                  />
+                </section>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button className="secondary-button" onClick={() => setEditingAgent(null)}>完成编辑</button>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function groupPromptTemplates(templates: PromptTemplateItem[]) {
+  return templates.reduce<Record<string, Array<{ template: PromptTemplateItem; index: number }>>>((groups, template, index) => {
+    const agentName = promptAgentName(template.templateKey);
+    groups[agentName] = groups[agentName] ?? [];
+    groups[agentName].push({ template, index });
+    return groups;
+  }, {});
+}
+
+function promptAgentName(key: string) {
+  if (key.startsWith('supervisor.')) return 'SupervisorAgent';
+  if (key.startsWith('domain.common')) return 'DomainAgents 通用';
+  const match = key.match(/^([A-Za-z0-9]+Agent)\\./);
+  return match ? match[1] : '其他模板';
+}
+
+function normalizeKnowledgeDocument(document: Partial<KnowledgeDocument>): KnowledgeDocument {
+  return {
+    id: document.id ?? null,
+    title: document.title ?? '',
+    tags: document.tags ?? '',
+    summary: document.summary ?? '',
+    symptoms: document.symptoms ?? '',
+    mechanisms: document.mechanisms ?? '',
+    hypotheses: document.hypotheses ?? '',
+    evidenceGaps: document.evidenceGaps ?? '',
+    investigationSteps: document.investigationSteps ?? '',
+    acceptanceCriteria: document.acceptanceCriteria ?? '',
+    antiPatterns: document.antiPatterns ?? '',
+    content: document.content ?? '',
+    enabled: document.enabled ?? true
+  };
+}
+
+function KnowledgeManager({
+  documents,
+  onAdd,
+  onChange,
+  onDelete
+}: {
+  documents: KnowledgeDocument[];
+  onAdd: () => void;
+  onChange: (index: number, patch: Partial<KnowledgeDocument>) => void;
+  onDelete: (index: number) => void;
+}) {
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const editingDocument = editingIndex == null ? null : documents[editingIndex] ?? null;
+
+  function addAndEdit() {
+    onAdd();
+    setEditingIndex(0);
+  }
+
+  function deleteAndClose(index: number) {
+    onDelete(index);
+    if (editingIndex === index) {
+      setEditingIndex(null);
+    }
+  }
+
+  return (
+    <div className="knowledge-shell">
+      <div className="knowledge-actions">
+        <button onClick={addAndEdit}>
+          <Plus size={16} />
+          新增知识
+        </button>
+      </div>
+      <div className="knowledge-list">
+        {documents.map((document, index) => (
+          <section className="panel knowledge-row" key={document.id ?? `new-${index}`}>
+            <div className="knowledge-row-title">
+              <span className="trace-icon"><BookOpen size={16} /></span>
+              <div>
+                <strong>{document.title || '未命名知识卡片'}</strong>
+                <small>{document.tags || '未设置标签'}</small>
+              </div>
+            </div>
+            <div className="knowledge-row-summary">
+              <span>{document.enabled ? '已启用' : '已停用'} · 完整度 {knowledgeCompleteness(document)}/8</span>
+              <small>{knowledgePreview(document)}</small>
+            </div>
+            <div className="knowledge-row-actions">
+              <span className={document.enabled ? 'state-pill on' : 'state-pill off'}>
+                {document.enabled ? '启用' : '停用'}
+              </span>
+              <button className="icon-button" onClick={() => setEditingIndex(index)}>
+                <Edit3 size={16} />
+                编辑
+              </button>
+            </div>
+          </section>
+        ))}
+        {documents.length === 0 && <div className="empty panel">暂无知识条目</div>}
+      </div>
+      {editingDocument && editingIndex != null && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setEditingIndex(null)}>
+          <section className="agent-modal knowledge-modal" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <div className="agent-name">
+                <span className="trace-icon"><BookOpen size={16} /></span>
+                <div>
+                  <strong>{editingDocument.title || '未命名知识卡片'}</strong>
+                  <small>LLM Wiki 诊断卡片</small>
+                </div>
+              </div>
+              <button className="close-button" onClick={() => setEditingIndex(null)} aria-label="关闭">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body knowledge-modal-body">
+              <div className="knowledge-head-actions">
+                <label className="knowledge-toggle">
+                  <input
+                    type="checkbox"
+                    checked={editingDocument.enabled}
+                    onChange={(event) => onChange(editingIndex, { enabled: event.target.checked })}
+                  />
+                  启用这张知识卡
+                </label>
+                <button className="icon-button danger" onClick={() => deleteAndClose(editingIndex)}>
+                  <Trash2 size={16} />
+                  删除
+                </button>
+              </div>
+              <div className="config-fields">
+                <label className="config-field">
+                  <span>标题</span>
+                  <small>用于列表识别和知识检索展示</small>
+                  <input value={editingDocument.title} onChange={(event) => onChange(editingIndex, { title: event.target.value })} />
+                </label>
+                <label className="config-field">
+                  <span>标签</span>
+                  <small>逗号分隔，例如 java,druid,连接池</small>
+                  <input value={editingDocument.tags ?? ''} onChange={(event) => onChange(editingIndex, { tags: event.target.value })} />
+                </label>
+              </div>
+              <div className="knowledge-wiki-grid">
+                <KnowledgeTextarea
+                  title="摘要"
+                  hint="一句话说明这张卡解决哪类故障"
+                  value={editingDocument.summary}
+                  onChange={(value) => onChange(editingIndex, { summary: value })}
+                />
+                <KnowledgeTextarea
+                  title="典型现象"
+                  hint="用户输入、日志、指标里会出现什么信号"
+                  value={editingDocument.symptoms}
+                  onChange={(value) => onChange(editingIndex, { symptoms: value })}
+                />
+                <KnowledgeTextarea
+                  title="机制说明"
+                  hint="解释现象为什么会发生，但不要直接写最终根因"
+                  value={editingDocument.mechanisms}
+                  onChange={(value) => onChange(editingIndex, { mechanisms: value })}
+                />
+                <KnowledgeTextarea
+                  title="常见候选假设"
+                  hint="给总控参考的原子根因方向，一行一个"
+                  value={editingDocument.hypotheses}
+                  onChange={(value) => onChange(editingIndex, { hypotheses: value })}
+                />
+                <KnowledgeTextarea
+                  title="证据缺口"
+                  hint="每个假设需要闭合哪些事实"
+                  value={editingDocument.evidenceGaps}
+                  onChange={(value) => onChange(editingIndex, { evidenceGaps: value })}
+                />
+                <KnowledgeTextarea
+                  title="取证步骤"
+                  hint="建议总控如何调度 CodeAgent、LogAgent、DatabaseAgent 等"
+                  value={editingDocument.investigationSteps}
+                  onChange={(value) => onChange(editingIndex, { investigationSteps: value })}
+                />
+                <KnowledgeTextarea
+                  title="判定标准"
+                  hint="什么事实才能支持或反驳假设，区分现象证据和根因证据"
+                  value={editingDocument.acceptanceCriteria}
+                  onChange={(value) => onChange(editingIndex, { acceptanceCriteria: value })}
+                />
+                <KnowledgeTextarea
+                  title="反模式"
+                  hint="提醒总控不要做哪些草率判断"
+                  value={editingDocument.antiPatterns}
+                  onChange={(value) => onChange(editingIndex, { antiPatterns: value })}
+                />
+              </div>
+              <KnowledgeTextarea
+                title="补充说明"
+                hint="兼容旧知识内容，可放参考资料、案例说明或长文本"
+                value={editingDocument.content}
+                onChange={(value) => onChange(editingIndex, { content: value })}
+                wide
+              />
+            </div>
+            <div className="modal-actions">
+              <button className="secondary-button" onClick={() => setEditingIndex(null)}>完成编辑</button>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function knowledgeCompleteness(document: KnowledgeDocument) {
+  return [
+    document.summary,
+    document.symptoms,
+    document.mechanisms,
+    document.hypotheses,
+    document.evidenceGaps,
+    document.investigationSteps,
+    document.acceptanceCriteria,
+    document.antiPatterns
+  ].filter((value) => (value ?? '').trim().length > 0).length;
+}
+
+function knowledgePreview(document: KnowledgeDocument) {
+  return [document.summary, document.symptoms, document.hypotheses, document.content]
+    .find((value) => (value ?? '').trim().length > 0)
+    ?.replace(/\s+/g, ' ')
+    .trim() || '暂无摘要';
+}
+
+function KnowledgeTextarea({
+  title,
+  hint,
+  value,
+  onChange,
+  wide
+}: {
+  title: string;
+  hint: string;
+  value: string;
+  onChange: (value: string) => void;
+  wide?: boolean;
+}) {
+  return (
+    <label className={wide ? 'config-field knowledge-field wide' : 'config-field knowledge-field'}>
+      <span>{title}</span>
+      <small>{hint}</small>
+      <textarea
+        className="config-textarea knowledge-editor"
+        value={value ?? ''}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
 function EvidenceField({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className={strong ? 'evidence-field strong' : 'evidence-field'}>
@@ -598,15 +1058,39 @@ function EvidenceField({ label, value, strong = false }: { label: string; value:
   );
 }
 
+function ProgressRail({ result, isRunning }: { result: AnalysisResult | null; isRunning: boolean }) {
+  const hypothesisCount = result
+    ? new Set(result.evidence.flatMap((item) => boundHypothesisIds(item))).size
+    : 0;
+  const stages = [
+    { label: '输入解析', done: Boolean(result) },
+    { label: '生成假设', done: Boolean(result?.agentRuns.some((run) => (run.hypotheses?.length ?? 0) > 0)) },
+    { label: '按假设论证', done: hypothesisCount > 0 || isRunning },
+    { label: '最终归因', done: Boolean(result?.report.rootCause) }
+  ];
+  return (
+    <div className="progress-rail" aria-label="分析进度">
+      {stages.map((stage, index) => (
+        <div className={stage.done ? 'progress-step done' : 'progress-step'} key={stage.label}>
+          <span>{index + 1}</span>
+          <strong>{stage.label}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function HypothesisAnalysisCard({
   hypothesis,
-  defaultOpen
+  defaultOpen,
+  onDetail
 }: {
   hypothesis: HypothesisAnalysis;
   defaultOpen: boolean;
+  onDetail: (detail: DetailView) => void;
 }) {
   return (
-    <details className="hypothesis-analysis-card" open={defaultOpen}>
+    <details className={`hypothesis-analysis-card ${hypothesisStatusClass(hypothesis.status)}`} open={defaultOpen}>
       <summary>
         <div className="hypothesis-summary-main">
           <strong>{hypothesis.id}</strong>
@@ -628,36 +1112,52 @@ function HypothesisAnalysisCard({
               <span>{round.commands.length} 个取证命令</span>
             </div>
             <div className="round-grid">
-              <div className="round-column">
-                <div className="section-label">总控下达的取证命令</div>
-                {round.commands.length > 0 ? round.commands.map((task, index) => (
-                  <article className="round-task" key={`${task.targetAgent}-${task.objective}-${index}`}>
+              <div className="section-label">总控下达的取证命令</div>
+              <div className="section-label">取证结果</div>
+              {roundPairRows(round).map(({ task, evidence }, index) => (
+                <React.Fragment key={`${hypothesis.id}-${round.index}-${index}`}>
+                  {task ? (
+                  <button
+                    className="round-task action-card"
+                    key={`${task.targetAgent}-${task.objective}-${index}`}
+                    onClick={() => onDetail(taskDetail(task, hypothesis.id, round.index))}
+                    type="button"
+                  >
                     <div className="task-heading">
                       <strong>{task.targetAgent}</strong>
                       <span>{taskKindLabel(task.taskKind)}</span>
                     </div>
                     <p>{task.objective}</p>
-                    {(task.evidenceGaps?.length ?? 0) > 0 && <small>证据缺口：{task.evidenceGaps!.join('、')}</small>}
-                    {(task.acceptanceCriteria?.length ?? 0) > 0 && <small>命中标准：{task.acceptanceCriteria!.join('、')}</small>}
-                    {task.queries.length > 0 && <small>查询：{task.queries.join('、')}</small>}
-                  </article>
-                )) : <p className="muted-text">本轮没有新增取证命令。</p>}
-              </div>
-              <div className="round-column">
-                <div className="section-label">证据链</div>
-                {round.evidence.length > 0 ? round.evidence.map((item, index) => (
-                  <article className="evidence-chain-item" key={`${item.id}-${index}`}>
+                    <small>点击查看查询、评判标准和证据缺口</small>
+                  </button>
+                  ) : (
+                    <div className="round-empty-card">本轮没有新增取证命令。</div>
+                  )}
+                  {evidence ? (
+                  <button
+                    className="evidence-chain-item action-card"
+                    key={`${evidence.id}-${index}`}
+                    onClick={() => onDetail(evidenceDetail(evidence))}
+                    type="button"
+                  >
                     <div className="evidence-header">
-                      <strong>{item.sourceAgent}</strong>
-                      <span className={stanceClass(item)}>{item.stance || 'NEUTRAL'}</span>
+                      <strong>{evidence.sourceAgent}</strong>
+                      <span className={stanceClass(evidence)}>{evidence.stance || 'NEUTRAL'}</span>
                     </div>
-                    <p className="evidence-summary">{item.summary}</p>
-                    {item.signals.length > 0 && <small>信号：{item.signals.join(', ')}</small>}
-                  </article>
-                )) : <p className="muted-text">当前假设暂无关联证据。</p>}
-              </div>
+                    <p className="evidence-summary">{evidenceResult(evidence)}</p>
+                    <small>点击查看工具调用与原始命中</small>
+                  </button>
+                  ) : (
+                    <div className="round-empty-card">当前命令暂无关联取证结果。</div>
+                  )}
+                </React.Fragment>
+              ))}
             </div>
-            <div className="round-evaluation">
+            <button
+              className="round-evaluation action-card"
+              onClick={() => round.evaluation && onDetail(evaluationDetail(round.evaluation, hypothesis.id, round.index))}
+              type="button"
+            >
               <div className="section-label">阶段性判断</div>
               {round.evaluation ? (
                 <>
@@ -671,7 +1171,7 @@ function HypothesisAnalysisCard({
               ) : (
                 <p className="muted-text">等待总控对当前假设做阶段性评估。</p>
               )}
-            </div>
+            </button>
           </section>
         )) : (
           <div className="empty-evidence">当前假设还没有进入论证轮次。</div>
@@ -679,6 +1179,333 @@ function HypothesisAnalysisCard({
       </div>
     </details>
   );
+}
+
+function hypothesisStatusClass(status: string) {
+  if (status === '论证中') {
+    return 'hypothesis-analysis-card--active';
+  }
+  if (status === '已支持') {
+    return 'hypothesis-analysis-card--supported';
+  }
+  if (status === '已反驳') {
+    return 'hypothesis-analysis-card--refuted';
+  }
+  if (status.includes('证据不足') || status.includes('能力不足')) {
+    return 'hypothesis-analysis-card--insufficient';
+  }
+  return 'hypothesis-analysis-card--pending';
+}
+
+function DetailDrawer({ detail, onClose }: { detail: DetailView | null; onClose: () => void }) {
+  if (!detail) {
+    return null;
+  }
+  return (
+    <aside className="detail-drawer" role="dialog" aria-modal="false">
+      <div className="drawer-head">
+        <div>
+          <strong>{detail.title}</strong>
+          <small>{detail.subtitle}</small>
+        </div>
+        <button className="close-button" onClick={onClose} aria-label="关闭">
+          <X size={18} />
+        </button>
+      </div>
+      {detail.badge && <div className="drawer-badge">{detail.badge}</div>}
+      <div className="drawer-body">
+        {detail.sections.map((section, index) => (
+          <section className="drawer-section" key={`${section.title}-${index}`}>
+            <div className="section-label">{section.title}</div>
+            {section.body && <p>{section.body}</p>}
+            {section.items && (
+              <ul>
+                {section.items.map((item, itemIndex) => <li key={`${item}-${itemIndex}`}>{item}</li>)}
+              </ul>
+            )}
+            {section.code && <pre className="detail-pre">{section.code}</pre>}
+          </section>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function DebugTraceDialog({
+  open,
+  result,
+  onClose,
+  onDetail
+}: {
+  open: boolean;
+  result: AnalysisResult | null;
+  onClose: () => void;
+  onDetail: (detail: DetailView) => void;
+}) {
+  const [debugView, setDebugView] = useState<'agent' | 'model'>('agent');
+  if (!open) {
+    return null;
+  }
+  const allTraces = result?.debugTraces ?? [];
+  const agentTraces = allTraces.filter((trace) => !trace.phase.startsWith('LLM_'));
+  const modelTraces = allTraces.filter((trace) => trace.phase.startsWith('LLM_'));
+  const traces = debugView === 'agent' ? agentTraces : modelTraces;
+  const emptyText = debugView === 'agent' ? '等待 Agent 执行记录。' : '等待大模型调用记录。';
+  return (
+    <div className="modal-backdrop debug-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="debug-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="debug-dialog-head">
+          <div>
+            <strong>Debug 控制面板</strong>
+            <small>分别查看 Agent 执行输入输出和大模型 system/user prompt 与原始响应</small>
+          </div>
+          <div className="debug-dialog-actions">
+            <span>{debugView === 'agent' ? agentTraces.length : modelTraces.length} 条记录</span>
+            <button className="close-button" onClick={onClose} aria-label="关闭 Debug 控制面板">
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+        <div className="debug-tabs" role="tablist" aria-label="Debug 视角">
+          <button
+            className={debugView === 'agent' ? 'debug-tab active' : 'debug-tab'}
+            onClick={() => setDebugView('agent')}
+            role="tab"
+            aria-selected={debugView === 'agent'}
+            type="button"
+          >
+            Agent 视角
+            <small>{agentTraces.length}</small>
+          </button>
+          <button
+            className={debugView === 'model' ? 'debug-tab active' : 'debug-tab'}
+            onClick={() => setDebugView('model')}
+            role="tab"
+            aria-selected={debugView === 'model'}
+            type="button"
+          >
+            模型视角
+            <small>{modelTraces.length}</small>
+          </button>
+        </div>
+        {traces.length > 0 ? (
+          <div className="debug-table" role="table" aria-label="Debug traces">
+            <div className="debug-row debug-head" role="row">
+              <span>阶段</span>
+              <span>Agent</span>
+              <span>动作</span>
+              <span>输入</span>
+              <span>输出</span>
+              <span>耗时</span>
+            </div>
+            {traces.map((trace, index) => (
+              <button
+                className="debug-row"
+                key={trace.id}
+                onClick={() => {
+                  onDetail(debugTraceDetail(trace, index + 1));
+                }}
+                type="button"
+              >
+                <span>{phaseLabel(trace.phase)}</span>
+                <strong>{trace.agentName}</strong>
+                <em>{trace.action}</em>
+                <p>{trace.inputPreview || '无输入记录'}</p>
+                <p>{trace.outputPreview || '无输出记录'}</p>
+                <small>{trace.elapsedMs}ms</small>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="empty compact">{emptyText}</div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+const debugAgents = ['CodeAgent', 'LogAgent', 'DatabaseAgent', 'RedisAgent', 'JvmOomAgent', 'KnowledgeAgent'];
+const debugTaskKinds = ['VERIFICATION', 'QUERY', 'JUDGEMENT', 'STATISTICS'];
+
+function AgentDebugDialog({
+  open,
+  onClose,
+  onDetail
+}: {
+  open: boolean;
+  onClose: () => void;
+  onDetail: (detail: DetailView) => void;
+}) {
+  const [form, setForm] = useState({
+    targetAgent: 'CodeAgent',
+    taskKind: 'VERIFICATION',
+    objective: '检查 OrderService.java 中 resetDemoData 方法的数据库连接获取与释放逻辑，确认是否存在连接未关闭的代码路径。',
+    queries: 'OrderService.java\nresetDemoData\ngetConnection\nclose\nfinally\ntry-with-resources',
+    expectedSignals: 'connection_not_released',
+    hypothesisIds: 'H_DEBUG',
+    evidenceGaps: 'OrderService.resetDemoData 是否存在连接未释放的代码路径',
+    acceptanceCriteria: '若发现任意一条执行路径未调用 close() 或等效释放方法，则支持 H_DEBUG；若所有路径均显式释放，则可排除',
+    input: ''
+  });
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<AgentDebugResult | null>(null);
+
+  if (!open) {
+    return null;
+  }
+
+  const update = (key: keyof typeof form, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const runDebug = async () => {
+    setRunning(true);
+    setError('');
+    try {
+      const request: AgentDebugRequest = {
+        targetAgent: form.targetAgent,
+        taskKind: form.taskKind,
+        objective: form.objective,
+        queries: linesOf(form.queries),
+        expectedSignals: linesOf(form.expectedSignals),
+        hypothesisIds: linesOf(form.hypothesisIds),
+        evidenceGaps: linesOf(form.evidenceGaps),
+        acceptanceCriteria: linesOf(form.acceptanceCriteria),
+        input: form.input
+      };
+      const response = await fetch('/api/agent-debug/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request)
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setResult(await response.json());
+    } catch (err) {
+      setError(err instanceof Error ? `子 Agent 调试失败：${err.message}` : '子 Agent 调试失败');
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop debug-backdrop" role="presentation" onMouseDown={onClose}>
+      <section className="agent-debug-dialog" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="debug-dialog-head">
+          <div>
+            <strong>子 Agent 调试台</strong>
+            <small>模拟 Supervisor 下达单个取证任务，只运行选中的子 Agent</small>
+          </div>
+          <div className="debug-dialog-actions">
+            <button className="close-button" onClick={onClose} aria-label="关闭子 Agent 调试台">
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+        <div className="agent-debug-grid">
+          <div className="agent-debug-form">
+            <label className="config-field">
+              <span>目标 Agent</span>
+              <select value={form.targetAgent} onChange={(event) => update('targetAgent', event.target.value)}>
+                {debugAgents.map((agent) => <option value={agent} key={agent}>{agent}</option>)}
+              </select>
+            </label>
+            <label className="config-field">
+              <span>任务类型</span>
+              <select value={form.taskKind} onChange={(event) => update('taskKind', event.target.value)}>
+                {debugTaskKinds.map((kind) => <option value={kind} key={kind}>{taskKindLabel(kind)}</option>)}
+              </select>
+            </label>
+            <DebugTextarea label="论证目标" value={form.objective} onChange={(value) => update('objective', value)} rows={4} />
+            <DebugTextarea label="检索线索（一行一个）" value={form.queries} onChange={(value) => update('queries', value)} />
+            <DebugTextarea label="期待信号（一行一个）" value={form.expectedSignals} onChange={(value) => update('expectedSignals', value)} />
+            <DebugTextarea label="绑定假设（一行一个）" value={form.hypothesisIds} onChange={(value) => update('hypothesisIds', value)} />
+            <DebugTextarea label="证据缺口（一行一个）" value={form.evidenceGaps} onChange={(value) => update('evidenceGaps', value)} />
+            <DebugTextarea label="评判标准（一行一个）" value={form.acceptanceCriteria} onChange={(value) => update('acceptanceCriteria', value)} />
+            <DebugTextarea label="可选背景输入" value={form.input} onChange={(value) => update('input', value)} rows={3} />
+            <button onClick={runDebug} disabled={running || !form.objective.trim()}>
+              {running ? <Loader2 className="spin" size={17} /> : <Send size={17} />}
+              运行子 Agent
+            </button>
+            {error && <div className="error">{error}</div>}
+          </div>
+          <div className="agent-debug-result">
+            <div className="section-label">调试结果</div>
+            {result ? (
+              <>
+                <div className="debug-result-card">
+                  <strong>AgentOutput</strong>
+                  <p>{result.summary || '未返回 AgentOutput.summary'}</p>
+                </div>
+                {result.evidence.length > 0 ? result.evidence.map((item) => (
+                  <button
+                    className="evidence-chain-item action-card"
+                    onClick={() => onDetail(evidenceDetail(item))}
+                    type="button"
+                    key={item.id}
+                  >
+                    <div className="evidence-header">
+                      <strong>{item.sourceAgent}</strong>
+                      <span className={stanceClass(item)}>{item.stance || 'NEUTRAL'}</span>
+                    </div>
+                    <p className="evidence-summary">{evidenceResult(item)}</p>
+                    <small>点击查看工具调用与原始命中</small>
+                  </button>
+                )) : <div className="empty compact">没有返回 EvidenceItem</div>}
+                <div className="section-label">AgentScope 输入输出</div>
+                {agentScopeDebugTraces(result.debugTraces).length > 0 ? agentScopeDebugTraces(result.debugTraces).map((trace, index) => (
+                  <button
+                    className="debug-mini-row"
+                    onClick={() => onDetail(debugTraceDetail(trace, index + 1))}
+                    type="button"
+                    key={trace.id}
+                  >
+                    <strong>{phaseLabel(trace.phase)}</strong>
+                    <span>{trace.agentName}</span>
+                    <p>{trace.outputPreview || trace.inputPreview || '无摘要'}</p>
+                  </button>
+                )) : <div className="empty compact">没有 AgentScope 输入输出记录</div>}
+              </>
+            ) : (
+              <div className="empty compact">填写模拟总控任务后运行，结果会显示在这里。</div>
+            )}
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function DebugTextarea({
+  label,
+  value,
+  onChange,
+  rows = 2
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  rows?: number;
+}) {
+  return (
+    <label className="config-field">
+      <span>{label}</span>
+      <textarea value={value} onChange={(event) => onChange(event.target.value)} rows={rows} />
+    </label>
+  );
+}
+
+function linesOf(value: string) {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function agentScopeDebugTraces(traces: DebugTraceEvent[]) {
+  return traces.filter((trace) => trace.phase === 'AGENT_DEBUG');
 }
 
 function SupervisorRunSummary({ run }: { run: AgentRun }) {
@@ -761,6 +1588,104 @@ function evidenceResult(item: EvidenceItem) {
   return compactEvidenceSummary(item.summary);
 }
 
+function evidenceDetailText(item: EvidenceItem) {
+  const parts = [
+    item.excerpt ? `工具调用与原始返回：\n${item.excerpt}` : '',
+    item.signals.length > 0 ? `\n\n系统提取信号：\n${item.signals.join(', ')}` : ''
+  ].filter(Boolean);
+  return parts.join('');
+}
+
+function taskDetail(task: ToolTask, hypothesisId: string, roundIndex: number): DetailView {
+  return {
+    title: `${hypothesisId} 第 ${roundIndex} 轮取证命令`,
+    subtitle: `${task.targetAgent} · ${taskKindLabel(task.taskKind)}`,
+    badge: hypothesisList(task.hypothesisIds),
+    sections: [
+      { title: '论证目标', body: task.objective },
+      { title: '查询指令', items: task.queries.length > 0 ? task.queries : ['未提供查询指令'] },
+      { title: '评判标准', items: task.acceptanceCriteria?.length ? task.acceptanceCriteria : ['未提供评判标准'] },
+      { title: '待补证据缺口', items: task.evidenceGaps?.length ? task.evidenceGaps : ['未声明证据缺口'] }
+    ]
+  };
+}
+
+function evidenceDetail(item: EvidenceItem): DetailView {
+  return {
+    title: `${item.sourceAgent} 取证结果`,
+    subtitle: `${item.sourceTool} · ${hypothesisLabel(item)}`,
+    badge: `${stanceLabel(item.stance)} · ${Math.round(item.confidence * 100)}%`,
+    sections: [
+      { title: '子 Agent 回复总控', body: item.summary || '未返回取证结果' },
+      { title: '工具调用与原始命中', code: evidenceDetailText(item) || '该取证结果没有返回工具详情。' }
+    ]
+  };
+}
+
+function evaluationDetail(evaluation: HypothesisEvaluationView, hypothesisId: string, roundIndex: number): DetailView {
+  return {
+    title: `${hypothesisId} 第 ${roundIndex} 轮阶段性判断`,
+    subtitle: `${evaluation.status} · ${Math.round(evaluation.confidence * 100)}%`,
+    badge: evaluation.nextTasks.length > 0 ? `追加 ${evaluation.nextTasks.length} 个命令` : '未追加取证',
+    sections: [
+      { title: '判断说明', body: evaluation.reasoningNote || '未记录判断说明' },
+      {
+        title: '下一步命令',
+        items: evaluation.nextTasks.length > 0
+          ? evaluation.nextTasks.map((task) => `${task.targetAgent}：${task.objective}`)
+          : ['总控没有追加下一步命令']
+      }
+    ]
+  };
+}
+
+function reportDetail(result: AnalysisResult): DetailView {
+  return {
+    title: '根因分析报告',
+    subtitle: `置信度 ${Math.round(result.report.confidence * 100)}%`,
+    sections: [
+      { title: '最可能根因', body: result.report.rootCause || '未生成根因' },
+      { title: '推理摘要', body: result.report.reportSummary || '未生成推理摘要' },
+      { title: '关键证据链', items: result.report.evidenceChain.length > 0 ? result.report.evidenceChain : ['报告未返回证据链'] },
+      { title: '修复建议', items: result.report.repairSuggestions.length > 0 ? result.report.repairSuggestions : ['报告未返回修复建议'] }
+    ]
+  };
+}
+
+function debugTraceDetail(trace: DebugTraceEvent, index: number): DetailView {
+  const isModelTrace = trace.phase.startsWith('LLM_');
+  return {
+    title: `${isModelTrace ? '模型调用' : 'Agent 执行'} #${index} ${phaseLabel(trace.phase)}`,
+    subtitle: `${trace.agentName} · ${trace.action}`,
+    badge: `${trace.status} · ${trace.elapsedMs}ms`,
+    sections: [
+      { title: '阶段', body: trace.phase },
+      { title: '输入摘要', body: trace.inputPreview || '无输入摘要' },
+      { title: '输出摘要', body: trace.outputPreview || '无输出摘要' },
+      { title: isModelTrace ? '完整 Prompt' : '完整输入', code: trace.fullInput || '无完整输入记录' },
+      { title: isModelTrace ? '原始模型响应' : '完整输出', code: trace.fullOutput || '无完整输出记录' },
+      ...(trace.error ? [{ title: '错误信息', code: trace.error }] : [])
+    ]
+  };
+}
+
+function phaseLabel(phase: string) {
+  if (phase === 'INPUT_PARSE') return '输入解析';
+  if (phase === 'PLAN') return '总控计划';
+  if (phase === 'KNOWLEDGE_ROUTE') return '知识路由';
+  if (phase === 'LLM_KNOWLEDGE_ROUTING') return '知识路由';
+  if (phase === 'LLM_PLAN') return '总控计划';
+  if (phase === 'LLM_DIAGNOSIS') return '最终归因';
+  if (phase === 'LLM_TOOL_AGENT') return '子 Agent';
+  if (phase === 'LLM_REPORT') return '报告生成';
+  if (phase === 'HYPOTHESIS_EVALUATION') return '假设评判';
+  if (phase === 'DIAGNOSIS') return '最终归因';
+  if (phase === 'REPORT') return '报告生成';
+  if (phase.startsWith('TOOL_AGENT_INITIAL')) return '初始取证';
+  if (phase.startsWith('TOOL_AGENT_FOLLOWUP')) return '追加取证';
+  return phase;
+}
+
 function buildEvidenceGroups(result: AnalysisResult | null): EvidenceGroup[] {
   if (!result) {
     return [];
@@ -776,8 +1701,8 @@ function buildEvidenceGroups(result: AnalysisResult | null): EvidenceGroup[] {
       }
     });
   const groups = new Map<string, EvidenceItem[]>();
-  result.evidence.filter(isEvidenceItem).forEach((item) => {
-    hypothesisIds(item).forEach((id) => {
+  result.evidence.forEach((item) => {
+    boundHypothesisIds(item).forEach((id) => {
       groups.set(id, groups.get(id) ?? []);
       groups.get(id)!.push(item);
     });
@@ -794,16 +1719,14 @@ function buildEvidenceGroups(result: AnalysisResult | null): EvidenceGroup[] {
     }));
 }
 
-function isEvidenceItem(item: EvidenceItem) {
-  return (item.artifactKind ?? 'WORK_LOG').toUpperCase() === 'EVIDENCE';
-}
-
 function stanceLabel(value?: string) {
   switch ((value ?? 'NEUTRAL').toUpperCase()) {
     case 'SUPPORTS':
       return '支持';
     case 'REFUTES':
       return '反驳';
+    case 'INSUFFICIENT':
+      return '证据不足';
     default:
       return '中性';
   }
@@ -826,29 +1749,27 @@ function buildHypothesisAnalyses(result: AnalysisResult | null, evidenceGroups: 
       status: '待论证',
       confidence: null,
       evidenceCount: group.items.length,
-      evidenceChain: [],
+      evidenceChain: group.items,
       rounds: []
     });
   });
 
-  // 收集每个假设的证据链
   const evidenceByHypothesis = new Map<string, EvidenceItem[]>();
-  result.evidence.filter(isEvidenceItem).forEach((item) => {
-    const ids = item.hypothesisIds?.length ? item.hypothesisIds : ['未绑定假设'];
-    ids.forEach((id) => {
+  result.evidence.forEach((item) => {
+    boundHypothesisIds(item).forEach((id) => {
       evidenceByHypothesis.set(id, [...(evidenceByHypothesis.get(id) ?? []), item]);
     });
   });
 
-  const plannedTasksByHypothesis = new Map<string, ToolTask[]>();
+  const initialTasksByHypothesis = new Map<string, ToolTask[]>();
   result.agentRuns
     .filter((run) => run.agentName.includes('Supervisor'))
+    .filter((run) => run.summary.includes('第一轮取证计划') || run.summary.includes('总控模型原始规划'))
     .flatMap((run) => run.tasks ?? [])
     .forEach((task) => {
-      const ids = task.hypothesisIds?.length ? task.hypothesisIds : ['未绑定假设'];
-      ids.forEach((id) => {
-        plannedTasksByHypothesis.set(id, plannedTasksByHypothesis.get(id) ?? []);
-        plannedTasksByHypothesis.get(id)!.push(task);
+      boundTaskHypothesisIds(task).forEach((id) => {
+        initialTasksByHypothesis.set(id, initialTasksByHypothesis.get(id) ?? []);
+        initialTasksByHypothesis.get(id)!.push(task);
         ensureHypothesisAnalysis(analyses, id);
       });
     });
@@ -862,7 +1783,7 @@ function buildHypothesisAnalyses(result: AnalysisResult | null, evidenceGroups: 
       const analysis = ensureHypothesisAnalysis(analyses, startId);
       const round = ensureOpenRound(analysis);
       if (round.commands.length === 0) {
-        round.commands.push(...uniqueTasks(plannedTasksByHypothesis.get(startId) ?? []));
+        round.commands.push(...uniqueTasks(initialTasksByHypothesis.get(startId) ?? []));
       }
       analysis.status = '论证中';
       continue;
@@ -897,8 +1818,66 @@ function buildHypothesisAnalyses(result: AnalysisResult | null, evidenceGroups: 
     }
   }
 
+  analyses.forEach((analysis, id) => {
+    const evidence = evidenceByHypothesis.get(id) ?? analysis.evidenceChain;
+    analysis.evidenceChain = evidence;
+    analysis.evidenceCount = evidence.length;
+    analysis.rounds.forEach((round) => {
+      round.evidence = evidenceForCommands(evidence, round.commands);
+    });
+  });
+
   return Array.from(analyses.values())
     .sort((left, right) => compareHypothesisId(left.id, right.id));
+}
+
+function evidenceForCommands(evidence: EvidenceItem[], commands: ToolTask[]) {
+  if (commands.length === 0) {
+    return [];
+  }
+  const matched = evidence.filter((item) => commands.some((task) => evidenceMatchesCommand(item, task)));
+  return dedupeEvidence(matched);
+}
+
+function roundPairRows(round: HypothesisRound) {
+  const rowCount = Math.max(round.commands.length, round.evidence.length, 1);
+  return Array.from({ length: rowCount }, (_, index) => ({
+    task: round.commands[index] ?? null,
+    evidence: round.evidence[index] ?? null
+  }));
+}
+
+function evidenceMatchesCommand(item: EvidenceItem, task: ToolTask) {
+  if (item.sourceAgent !== task.targetAgent) {
+    return false;
+  }
+  const evidenceTaskText = normalizeMatchText(item.task || item.summary);
+  const objectiveText = normalizeMatchText(task.objective);
+  if (evidenceTaskText && objectiveText && (evidenceTaskText.includes(objectiveText) || objectiveText.includes(evidenceTaskText))) {
+    return true;
+  }
+  const queryText = normalizeMatchText(task.queries.join(' '));
+  return Boolean(queryText && evidenceTaskText && queryText.split(' ').some((token) => token.length >= 4 && evidenceTaskText.includes(token)));
+}
+
+function dedupeEvidence(items: EvidenceItem[]) {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = item.id || `${item.sourceAgent}|${item.task}|${item.summary}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+function normalizeMatchText(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_.$:/-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function ensureHypothesisAnalysis(analyses: Map<string, HypothesisAnalysis>, id: string) {
@@ -928,7 +1907,7 @@ function ensureOpenRound(analysis: HypothesisAnalysis) {
   const created: HypothesisRound = {
     index: analysis.rounds.length + 1,
     commands: [],
-    evidence: analysis.evidenceChain,
+    evidence: [...analysis.evidenceChain],
     evaluation: null
   };
   analysis.rounds.push(created);
@@ -991,6 +1970,18 @@ function taskKindLabel(value?: string) {
 
 function hypothesisIds(item: EvidenceItem) {
   return item.hypothesisIds?.length ? item.hypothesisIds : ['未绑定假设'];
+}
+
+function boundHypothesisIds(item: EvidenceItem) {
+  return (item.hypothesisIds ?? []).filter(isRealHypothesisId);
+}
+
+function boundTaskHypothesisIds(task: ToolTask) {
+  return (task.hypothesisIds ?? []).filter(isRealHypothesisId);
+}
+
+function isRealHypothesisId(id: string) {
+  return /^H\d+$/.test(id);
 }
 
 function hypothesisLabel(item: EvidenceItem) {

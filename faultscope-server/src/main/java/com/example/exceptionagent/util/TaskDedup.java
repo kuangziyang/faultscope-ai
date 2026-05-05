@@ -5,7 +5,8 @@ import java.util.*;
 
 public class TaskDedup {
     private static final Set<String> STOP_WORDS = Set.of(
-            "的", "了", "和", "及", "与", "或", "在", "中", "对", "于"
+            "的", "了", "和", "及", "与", "或", "在", "中", "对", "于",
+            "是否", "存在", "进一步", "确认", "检查", "查询", "检索", "方法", "逻辑", "机制"
     );
 
     public boolean isDuplicate(ToolTask candidate, Set<String> existingIntentKeys) {
@@ -18,7 +19,13 @@ public class TaskDedup {
         for (String existing : existingIntentKeys) {
             Set<String> existingAnchors = new LinkedHashSet<>(List.of(existing.split(" ")));
             // Only consider duplicate if same agent AND has overlapping anchors
-            if (sameAgent(candidateAnchors, existingAnchors, normalizedAgent) && hasOverlap(candidateAnchors, existingAnchors)) {
+            if (!sameAgent(candidateAnchors, existingAnchors, normalizedAgent)) {
+                continue;
+            }
+            if (hasDifferentExplicitRound(candidateAnchors, existingAnchors)) {
+                continue;
+            }
+            if (hasOverlap(candidateAnchors, existingAnchors, normalizedAgent)) {
                 return true;
             }
         }
@@ -26,16 +33,17 @@ public class TaskDedup {
     }
 
     private boolean sameAgent(Set<String> candidateAnchors, Set<String> existingAnchors, String normalizedAgent) {
-        // Check if the existing anchors contain the FULL agent name
-        // normalizedAgent is like "log agent" or "code agent"
         if (existingAnchors.contains(normalizedAgent)) {
             return true;
         }
-        // Also check combined form like "logagent"
         if (existingAnchors.contains(normalizedAgent.replace(" ", ""))) {
             return true;
         }
-        return false;
+        Set<String> agentTokens = new LinkedHashSet<>(List.of(normalizedAgent.split(" ")));
+        agentTokens.removeIf(String::isBlank);
+        return !agentTokens.isEmpty()
+                && candidateAnchors.containsAll(agentTokens)
+                && existingAnchors.containsAll(agentTokens);
     }
 
     public String taskIntentKey(ToolTask task) {
@@ -65,10 +73,39 @@ public class TaskDedup {
         return anchors;
     }
 
-    private boolean hasOverlap(Set<String> a, Set<String> b) {
+    private boolean hasOverlap(Set<String> a, Set<String> b, String normalizedAgent) {
         Set<String> intersection = new LinkedHashSet<>(a);
         intersection.retainAll(b);
+        for (String agentToken : normalizedAgent.split(" ")) {
+            intersection.remove(agentToken);
+        }
+        intersection.remove(normalizedAgent);
+        intersection.remove(normalizedAgent.replace(" ", ""));
         return intersection.size() >= 2;
+    }
+
+    private boolean hasDifferentExplicitRound(Set<String> candidateAnchors, Set<String> existingAnchors) {
+        Set<String> candidateRounds = roundAnchors(candidateAnchors);
+        Set<String> existingRounds = roundAnchors(existingAnchors);
+        if (candidateRounds.isEmpty()) {
+            return false;
+        }
+        if (existingRounds.isEmpty()) {
+            return true;
+        }
+        Set<String> intersection = new LinkedHashSet<>(candidateRounds);
+        intersection.retainAll(existingRounds);
+        return intersection.isEmpty();
+    }
+
+    private Set<String> roundAnchors(Set<String> anchors) {
+        Set<String> rounds = new LinkedHashSet<>();
+        for (String anchor : anchors) {
+            if (anchor.matches(".*round_?\\d+.*") || anchor.matches(".*第\\d+轮.*")) {
+                rounds.add(anchor);
+            }
+        }
+        return rounds;
     }
 
     private String normalizeAgent(String value) {
@@ -89,7 +126,8 @@ public class TaskDedup {
     private String normalizeToken(String value) {
         if (value == null) return "";
         return value.toLowerCase()
-                .replaceAll("[\\p{Punct}。、；：？！]+", " ")
+                .replaceAll("[\\p{Punct}&&[^_]]+", " ")
+                .replaceAll("[。、；：？！]+", " ")
                 .replaceAll("\\s+", " ").trim();
     }
 }

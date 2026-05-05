@@ -35,4 +35,17 @@ class TaskDedupTest {
         String existingKey = dedup.taskIntentKey(task);
         assertTrue(dedup.isDuplicate(task, Set.of(existingKey)));
     }
+
+    @Test
+    void shouldDetectSameCodeInvestigationWithDifferentWording() {
+        TaskDedup dedup = new TaskDedup();
+        ToolTask first = ToolTask.of("CodeAgent", "QUERY", "检查 resetDemoData 方法是否关闭 Connection",
+                List.of("resetDemoData", "Connection.close"), List.of(), List.of("H1"), List.of(), List.of());
+        ToolTask second = ToolTask.of("CodeAgent", "QUERY",
+                "进一步确认OrderService.resetDemoData方法及其调用链中是否存在隐式的连接关闭逻辑或资源管理机制",
+                List.of("OrderService.resetDemoData 调用链", "隐式连接关闭", "资源管理机制"),
+                List.of(), List.of("H1"), List.of(), List.of());
+
+        assertTrue(dedup.isDuplicate(second, Set.of(dedup.taskIntentKey(first))));
+    }
 }

@@ -3,6 +3,7 @@ package com.example.exceptionagent.agent;
 import com.example.exceptionagent.model.EvidenceItem;
 import com.example.exceptionagent.agentscope.FaultScopeToolkits;
 import com.example.exceptionagent.agentscope.ReActDomainAgentRunner;
+import com.example.exceptionagent.config.AgentCapabilityConfigService;
 import com.example.exceptionagent.tool.CodeSearchProperties;
 import com.example.exceptionagent.tool.CommandRunner;
 import org.slf4j.Logger;
@@ -16,11 +17,18 @@ public class CodeAgent implements DiagnosisAgent {
     private final CommandRunner commandRunner;
     private final CodeSearchProperties codeSearchProperties;
     private final ReActDomainAgentRunner reActRunner;
+    private final AgentCapabilityConfigService configService;
 
     public CodeAgent(CommandRunner commandRunner, CodeSearchProperties codeSearchProperties, ReActDomainAgentRunner reActRunner) {
+        this(commandRunner, codeSearchProperties, reActRunner, null);
+    }
+
+    public CodeAgent(CommandRunner commandRunner, CodeSearchProperties codeSearchProperties, ReActDomainAgentRunner reActRunner,
+                     AgentCapabilityConfigService configService) {
         this.commandRunner = commandRunner;
         this.codeSearchProperties = codeSearchProperties;
         this.reActRunner = reActRunner;
+        this.configService = configService;
     }
 
     @Override
@@ -36,21 +44,28 @@ public class CodeAgent implements DiagnosisAgent {
         if (reActRunner != null) {
             FaultScopeToolkits.CodeToolkitHandle codeToolkit = FaultScopeToolkits.codeHandle(commandRunner, codeWorkDir());
             return reActRunner.run(name(), "code", "agentscope-code-tool", """
-                    可用工具 shell_readonly 会在真实代码目录执行只读命令。
-                    允许命令包括 pwd、find、rg、sed、nl、head、tail、ls、cat。
-                    你必须至少调用一次 shell_readonly，不能只根据总控任务、用户输入或 EvidenceBoard 直接生成取证摘要。
+                    你可以使用 AgentScope 暴露的代码只读工具在真实代码目录检索和查看代码。
+                    你必须至少调用一次代码工具，不能只根据总控任务直接生成取证摘要。
                     你的任务只有一个：证明代码里是否存在当前假设需要的代码事实。
-                    你需要自己决定先用 rg 查类、方法、调用方、资源释放 API 或配置类，再用 sed/nl 查看关键行附近代码。
+                    你需要自己决定如何搜索、阅读和追踪代码；工具调用只是手段，目标是拿到能支持、反驳或说明无法判断当前 H 的代码事实。
+                    你不能只回答“找到文件”或“命中代码”；必须把命中的代码解释成能支持、反驳或无法判断当前 H 的本域代码事实。
+                    你必须说明“怎么搜出来的”：列出使用的工具、核心查询词、命中的文件/方法/行号，以及为什么继续或停止搜索。
+                    你必须对照 Supervisor 的 evidenceGaps 和 acceptanceCriteria 判断本域立场，但不要逐条复述评判标准。
+                    如果首次命中只有文件名、方法签名、import、package 或无关片段，不能立刻结束；你应继续获取方法体、关键分支、资源释放路径或必要调用链，直到足以做本域判断，或说明具体缺失了哪类代码上下文。
+                    如果工具只命中文件名、import、package、无关方法或上下文不足，必须判定为 INSUFFICIENT，不要把工具命中当成假设成立。
                     你不能根据日志直接推导最终根因，也不能替总控做跨域判断。
                     最终摘要必须短，不要复述完整代码片段。
                     输出格式：
-                    - 取证结果：找到/未找到，以及一句话结论
-                    - 关键发现：文件:行号 + 代码事实
-                    - 未找到项：一句话说明还缺什么证据
-                    - 建议下一步：需要总控追加的取证方向
+                    - 取证结果：找到/未找到，以及一句话本域判断
+                    - 本域立场：SUPPORTS / REFUTES / INSUFFICIENT / NEUTRAL（只能选一个）
+                    - 检索过程：一句话说明使用了什么工具和命中了哪里
+                    - 关键发现：1 到 5 条“文件:行号 + 代码行为”
+                    - 未找到项：还缺什么代码事实
+                    不要输出“评判标准满足情况”或“建议下一步”，下一步由 Supervisor 自行判断。
                     """, codeToolkit.toolkit(), context, codeToolkit.tools());
         }
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "agentscope-shell-tool", "code",
+                "INSUFFICIENT", List.<String>of(), List.<String>of(),
                 objective(context),
                 "代码只读工具未启用，任务：" + objective(context),
                 "CodeAgent 需要 AgentScope ReAct runner 才能通过 shell_readonly 自主检索代码。",
@@ -79,8 +94,18 @@ public class CodeAgent implements DiagnosisAgent {
     }
 
     private Path codeWorkDir() {
+        String configuredLocalPath = configService == null
+                ? ""
+                : configService.value("CodeAgent", "localPath", "");
+        if (configuredLocalPath != null && !configuredLocalPath.isBlank()) {
+            Path path = Path.of(configuredLocalPath);
+            log.info("CodeAgent 使用数据库配置代码目录：{}", path);
+            return path;
+        }
         if (codeSearchProperties != null && codeSearchProperties.hasLocalPath()) {
-            return codeSearchProperties.resolvedLocalPath();
+            Path path = codeSearchProperties.resolvedLocalPath();
+            log.info("CodeAgent 使用 application.properties 代码目录：{}", path);
+            return path;
         }
         return null;
     }

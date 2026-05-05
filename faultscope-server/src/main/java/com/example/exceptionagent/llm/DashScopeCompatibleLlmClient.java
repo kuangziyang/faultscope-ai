@@ -90,8 +90,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
     private String callOpenAiCompatible(ModelConfig config, String systemPrompt, String userPrompt) {
         String body = openAiRequestBody(config, systemPrompt, userPrompt);
         URI uri = URI.create(config.baseUrl().replaceAll("/$", "") + config.openAiEndpointPath());
-        log.info("模型调用开始：provider={} model={} url={} systemLength={} userLength={}",
-                config.normalizedProvider(), config.model(), uri, length(systemPrompt), length(userPrompt));
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(requestTimeout(config))
                 .header("Authorization", "Bearer " + config.apiKey())
@@ -101,8 +99,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                log.info("模型调用成功：provider={} model={} status={} responseLength={}",
-                        config.normalizedProvider(), config.model(), response.statusCode(), length(response.body()));
                 return extractContent(response.body());
             }
             String message = "模型服务调用失败，HTTP 状态码：" + response.statusCode() + "，响应：" + compact(response.body());
@@ -128,8 +124,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
     private String callAnthropic(ModelConfig config, String systemPrompt, String userPrompt) {
         String body = anthropicRequestBody(config, systemPrompt, userPrompt);
         URI uri = URI.create(config.baseUrl().replaceAll("/$", "") + config.anthropicEndpointPath());
-        log.info("模型调用开始：provider={} model={} url={} systemLength={} userLength={}",
-                config.normalizedProvider(), config.model(), uri, length(systemPrompt), length(userPrompt));
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(requestTimeout(config))
                 .header("x-api-key", config.apiKey())
@@ -140,8 +134,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                log.info("模型调用成功：provider={} model={} status={} responseLength={}",
-                        config.normalizedProvider(), config.model(), response.statusCode(), length(response.body()));
                 return extractAnthropicContent(response.body());
             }
             String message = "模型服务调用失败，HTTP 状态码：" + response.statusCode() + "，响应：" + compact(response.body());
@@ -167,8 +159,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
     private String callOpenAiResponses(ModelConfig config, String systemPrompt, String userPrompt) {
         String body = openAiResponsesRequestBody(config, systemPrompt, userPrompt);
         URI uri = URI.create(config.baseUrl().replaceAll("/$", "") + config.responsesEndpointPath());
-        log.info("模型调用开始：provider={} model={} url={} systemLength={} userLength={}",
-                config.normalizedProvider(), config.model(), uri, length(systemPrompt), length(userPrompt));
         log.info("模型请求摘要：provider={} body={}", config.normalizedProvider(), compact(body));
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(requestTimeout(config))
@@ -179,8 +169,6 @@ public class DashScopeCompatibleLlmClient implements LlmClient {
         try {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                log.info("模型调用成功：provider={} model={} status={} responseLength={}",
-                        config.normalizedProvider(), config.model(), response.statusCode(), length(response.body()));
                 String text = extractResponsesContent(response.body());
                 if (EMPTY_MODEL_TEXT.equals(text)) {
                     log.warn("Responses 返回空文本，自动降级到 chat/completions：provider={} model={}",

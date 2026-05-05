@@ -24,17 +24,17 @@ class InMemoryEvidenceBoardTest {
         assertThat(summary.items()).hasSize(2);
         assertThat(summary.text()).contains("OOM before export request");
         assertThat(summary.text()).contains("Export query returned 2300000 rows");
-        assertThat(summary.text()).contains("WORK_LOG");
+        assertThat(summary.text()).contains("NEUTRAL");
         assertThat(summary.text().length()).isLessThanOrEqualTo(1024);
     }
 
     @Test
-    void summaryKeepsArtifactKindAndEvidenceStance() {
+    void summaryKeepsStanceGapsAndAcceptanceCriteria() {
         InMemoryEvidenceBoard board = new InMemoryEvidenceBoard();
         String taskId = "task-2";
 
         board.append(EvidenceItem.create(taskId, "CodeAgent", "shell", "code",
-                "EVIDENCE", "SUPPORTS", List.of("缺少代码事实"),
+                "SUPPORTS", List.of("缺少代码事实"),
                 List.of("返回文件和行号"), "检查代码", "命中具体代码事实",
                 "OrderService.java:32", List.of("code_fact"), 0.86)
                 .withHypothesisIds(List.of("H1")));
@@ -42,7 +42,6 @@ class InMemoryEvidenceBoardTest {
         EvidenceSummary summary = board.summary(taskId, 1024);
 
         assertThat(summary.text())
-                .contains("EVIDENCE")
                 .contains("SUPPORTS")
                 .contains("缺少代码事实")
                 .contains("返回文件和行号");

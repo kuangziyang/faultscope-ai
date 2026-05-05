@@ -50,12 +50,19 @@ public class RedisAgent implements DiagnosisAgent {
         if (!results.isEmpty() && results.getFirst().success()) {
             String output = formatCommandOutput(commands, results);
             EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "redis-container-cli", "redis",
-                    "真实 Redis CLI 查询完成，任务：" + objective(context), output,
+                    "NEUTRAL", List.<String>of(), List.<String>of(),
+                    "真实 Redis CLI 查询完成，任务：" + objective(context),
+                    output,
+                    output.length() > 500 ? output.substring(0, 500) + "..." : output,
                     List.of("real_redis", "redis_memory", "redis_slowlog"), 0.78);
             return AgentOutput.of("真实 Redis 取证完成：" + objective(context), List.of(evidence), List.of());
         }
+        String failedOutput = formatCommandOutput(commands, results);
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "redis-cli", "redis",
-                "真实 Redis CLI 查询失败，任务：" + objective(context), formatCommandOutput(commands, results),
+                "INSUFFICIENT", List.<String>of(), List.<String>of(),
+                "真实 Redis CLI 查询失败，任务：" + objective(context),
+                failedOutput,
+                failedOutput.length() > 500 ? failedOutput.substring(0, 500) + "..." : failedOutput,
                 List.of("redis_query_failed"), 0.35);
         return AgentOutput.of("Redis 真实取证失败", List.of(evidence), List.of());
     }

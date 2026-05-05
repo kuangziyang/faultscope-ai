@@ -41,11 +41,20 @@ public class JvmOomAgent implements DiagnosisAgent {
         CommandResult result = jvmDiagnosticTool.collect();
         log.info("JVM 取证完成：taskId={} success={} outputLength={}",
                 context.task().id(), result.success(), result.output() == null ? 0 : result.output().length());
+        boolean success = result.success();
+        List<String> signals = success
+                ? java.util.Arrays.asList("jvm_real_input")
+                : java.util.Arrays.asList("jvm_query_failed");
+        double confidence = success ? 0.75 : 0.25;
+        String excerpt = result.output() != null && result.output().length() > 500
+                ? result.output().substring(0, 500) + "..."
+                : result.output() != null ? result.output() : "";
         EvidenceItem evidence = EvidenceItem.create(context.task().id(), name(), "mat-summary", "jvm",
-                result.success() ? "真实 JVM/MAT 取证完成" : "真实 JVM/MAT 取证失败",
+                success ? "NEUTRAL" : "INSUFFICIENT", List.<String>of(), List.<String>of(),
+                success ? "真实 JVM/MAT 取证完成" : "真实 JVM/MAT 取证失败",
                 result.output(),
-                result.success() ? List.of("jvm_real_input") : List.of("jvm_query_failed"),
-                result.success() ? 0.75 : 0.25);
+                excerpt,
+                signals, confidence);
         return AgentOutput.of(result.success() ? "JVM 取证完成" : "JVM 取证失败", List.of(evidence), List.of());
     }
 

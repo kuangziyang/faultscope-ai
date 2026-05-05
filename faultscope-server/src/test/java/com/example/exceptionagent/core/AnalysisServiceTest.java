@@ -14,6 +14,7 @@ import com.example.exceptionagent.agentscope.AgentScopeRuntime;
 import com.example.exceptionagent.evidence.InMemoryEvidenceBoard;
 import com.example.exceptionagent.llm.MockLlmClient;
 import com.example.exceptionagent.model.AgentRun;
+import com.example.exceptionagent.model.ToolTask;
 import com.example.exceptionagent.tool.CodeSearchProperties;
 import com.example.exceptionagent.tool.CommandRunner;
 import com.example.exceptionagent.tool.CommandWhitelist;
@@ -78,6 +79,26 @@ class AnalysisServiceTest {
         MockLlmClient llmClient = new MockLlmClient() {
             @Override
             public String complete(String systemPrompt, String userPrompt) {
+                if (systemPrompt.contains("targetAgent 只能是 KnowledgeAgent")) {
+                    return """
+                            {
+                              "hypotheses": [],
+                              "tasks": [
+                                {
+                                  "targetAgent": "KnowledgeAgent",
+                                  "taskKind": "QUERY",
+                                  "objective": "围绕 Druid abandon connection 和 OrderService.resetDemoData 栈帧检索常见原因、证据缺口和排查经验",
+                                  "queries": ["abandon connection", "OrderService.resetDemoData", "JDBC Connection close"],
+                                  "expectedSignals": ["knowledge_reference"],
+                                  "hypothesisIds": [],
+                                  "evidenceGaps": ["生成假设前需要参考常见原因和判定标准"],
+                                  "acceptanceCriteria": ["返回常见候选假设、证据缺口、取证路径和反模式，不给最终根因"]
+                                }
+                              ],
+                              "reasoningNote": "正式生成假设前先查询 LLM Wiki 经验"
+                            }
+                            """;
+                }
                 if (systemPrompt.contains("最终归因")) {
                     return """
                             {
@@ -91,31 +112,28 @@ class AnalysisServiceTest {
                 if (systemPrompt.contains("取证计划") || userPrompt.contains("取证计划")) {
                     return """
                             {
-                              "hypotheses": ["由主控模型决定先查询知识库、日志、代码和数据库状态"],
+                              "hypotheses": ["H1: 代码中存在长时间持有数据库连接且未释放的路径", "H2: 数据库端存在长事务或锁等待导致连接持有过久"],
                               "tasks": [
-                                {
-                                  "targetAgent": "KnowledgeAgent",
-                                  "objective": "查询资源关闭与连接池回收相关知识",
-                                  "queries": ["abandon connection", "close Connection", "try-with-resources"],
-                                  "expectedSignals": ["knowledge_reference"]
-                                },
                                 {
                                   "targetAgent": "LogAgent",
                                   "objective": "查询输入相关日志",
                                   "queries": ["abandon connection", "DruidDataSource"],
-                                  "expectedSignals": ["druid_abandoned_connection"]
+                                  "expectedSignals": ["druid_abandoned_connection"],
+                                  "hypothesisIds": ["H1", "H2"]
                                 },
                                 {
                                   "targetAgent": "CodeAgent",
                                   "objective": "按堆栈查找真实代码资源释放路径",
                                   "queries": ["OrderService", "resetDemoData", "getConnection", "close"],
-                                  "expectedSignals": ["connection_not_closed"]
+                                  "expectedSignals": ["connection_not_closed"],
+                                  "hypothesisIds": ["H1"]
                                 },
                                 {
                                   "targetAgent": "DatabaseAgent",
                                   "objective": "检查数据库连接和事务状态",
                                   "queries": ["show processlist", "select * from information_schema.innodb_trx"],
-                                  "expectedSignals": ["long_transaction"]
+                                  "expectedSignals": ["long_transaction"],
+                                  "hypothesisIds": ["H2"]
                                 }
                               ],
                               "reasoningNote": "先让工具返回事实证据"
@@ -154,7 +172,14 @@ class AnalysisServiceTest {
         assertThat(result.report().confidence()).isGreaterThan(0.55);
         assertThat(result.evidence()).hasSizeGreaterThanOrEqualTo(4);
         assertThat(result.agentRuns()).extracting("agentName")
-                .contains("InputAgent", "SupervisorAgent", "KnowledgeAgent", "LogAgent", "CodeAgent", "DatabaseAgent", "ReportAgent");
+                .contains("InputAgent", "SupervisorAgent", "KnowledgeAgent", "LogAgent", "CodeAgent", "DatabaseAgent");
+        assertThat(result.agentRuns())
+                .filteredOn(run -> run.agentName().equals("SupervisorAgent"))
+                .filteredOn(run -> run.summary().contains("第一轮取证计划"))
+                .singleElement()
+                .satisfies(run -> assertThat(run.tasks()).extracting(ToolTask::targetAgent)
+                        .doesNotContain("KnowledgeAgent")
+                        .contains("LogAgent", "CodeAgent", "DatabaseAgent"));
         assertThat(result.agentRuns().stream().map(run -> run.summary()).toList())
                 .noneMatch(summary -> summary.contains("异常文本指向连接池回收异常"));
         assertThat(output.getOut())
@@ -163,6 +188,36 @@ class AnalysisServiceTest {
                 .contains("工具任务开始")
                 .contains("最终归因生成完成")
                 .contains("分析任务完成");
+    }
+
+    @Test
+    void recordsDebugTraceForAgentInputsAndOutputs() throws Exception {
+        InMemoryEvidenceBoard board = new InMemoryEvidenceBoard();
+        Path source = tempDir.resolve("debug-trace-repo");
+        Files.createDirectories(source);
+        CodeSearchProperties codeProperties = new CodeSearchProperties("", source.toString(), "main", null, 2000, 8);
+        MockLlmClient llmClient = new SinglePlanLlmClient();
+        AnalysisService service = new AnalysisService(board, registry(codeProperties, llmClient, tempDir), new AgentScopeRuntime());
+
+        AnalysisResult result = service.analyze("java.sql.SQLException: demo");
+
+        assertThat(result.debugTraces())
+                .anySatisfy(trace -> {
+                    assertThat(trace.agentName()).isEqualTo("InputAgent");
+                    assertThat(trace.phase()).isEqualTo("INPUT_PARSE");
+                    assertThat(trace.fullInput()).contains("java.sql.SQLException");
+                    assertThat(trace.fullOutput()).contains("输入解析完成");
+                })
+                .anySatisfy(trace -> {
+                    assertThat(trace.agentName()).isEqualTo("SupervisorAgent");
+                    assertThat(trace.phase()).isEqualTo("LLM_PLAN");
+                    assertThat(trace.fullInput())
+                            .contains("SYSTEM PROMPT")
+                            .contains("USER PROMPT")
+                            .contains("运行约束")
+                            .contains("USER AnalysisService:");
+                    assertThat(trace.fullOutput()).contains("\"hypotheses\"");
+                });
     }
 
     @Test
@@ -387,7 +442,7 @@ class AnalysisServiceTest {
                 .anySatisfy(run -> {
                     assertThat(run.agentName()).isEqualTo("SupervisorAgent");
                     assertThat(run.status()).isEqualTo("SKIPPED");
-                    assertThat(run.reasoningNote()).contains("ConfigAgent 不存在");
+                    assertThat(run.reasoningNote()).contains("没有可执行的取证任务");
                 });
         assertThat(result.agentRuns()).extracting(AgentRun::agentName).doesNotContain("ConfigAgent");
     }

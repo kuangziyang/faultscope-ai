@@ -11,6 +11,11 @@ public record AnalysisResult(
         AnalysisTask task,
         AnalysisReport report,
         List<EvidenceItem> evidence,
-        List<AgentRun> agentRuns
+        List<AgentRun> agentRuns,
+        List<DebugTraceEvent> debugTraces
 ) {
+    public AnalysisResult(AnalysisTask task, AnalysisReport report,
+                          List<EvidenceItem> evidence, List<AgentRun> agentRuns) {
+        this(task, report, evidence, agentRuns, List.of());
+    }
 }

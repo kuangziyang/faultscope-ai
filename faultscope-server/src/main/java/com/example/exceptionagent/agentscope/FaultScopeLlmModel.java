@@ -1,5 +1,7 @@
 package com.example.exceptionagent.agentscope;
 
+import com.example.exceptionagent.core.DebugTraceContext;
+import com.example.exceptionagent.core.DebugTraceEvent;
 import com.example.exceptionagent.llm.LlmClient;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -24,17 +26,39 @@ public class FaultScopeLlmModel extends ChatModelBase {
 
     private final String modelName;
     private final LlmClient llmClient;
+    private final String traceAgentName;
+    private final String tracePhase;
+    private final String traceAction;
 
     public FaultScopeLlmModel(String modelName, LlmClient llmClient) {
+        this(modelName, llmClient, modelName, "LLM_CALL", "大模型调用");
+    }
+
+    public FaultScopeLlmModel(String modelName, LlmClient llmClient,
+                              String traceAgentName, String tracePhase, String traceAction) {
         this.modelName = modelName;
         this.llmClient = llmClient;
+        this.traceAgentName = traceAgentName;
+        this.tracePhase = tracePhase;
+        this.traceAction = traceAction;
     }
 
     @Override
     protected Flux<ChatResponse> doStream(List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
         String systemPrompt = systemPrompt(messages);
         String userPrompt = conversationPrompt(messages, tools);
+        long startedAt = System.nanoTime();
         String raw = llmClient.complete(systemPrompt, userPrompt);
+        DebugTraceContext.record(DebugTraceEvent.of(
+                tracePhase,
+                traceAgentName,
+                traceAction,
+                "SYSTEM PROMPT:\n" + systemPrompt + "\n\nUSER PROMPT:\n" + userPrompt,
+                raw,
+                Math.max(0, (System.nanoTime() - startedAt) / 1_000_000),
+                "SUCCESS",
+                ""
+        ));
         return Flux.just(ChatResponse.builder()
                 .content(parseContent(raw))
                 .finishReason("stop")
@@ -65,6 +89,7 @@ public class FaultScopeLlmModel extends ChatModelBase {
 
                     你可以通过输出如下 JSON 调用工具：
                     {"tool":"工具名","arguments":{...}}
+                    注意：工具调用 JSON 是工具协议，不属于最终摘要；需要使用工具时必须只输出该 JSON。
                     工具返回后继续推理；如果任务完成，直接输出最终取证摘要，不要再调用工具。
 
                     """);

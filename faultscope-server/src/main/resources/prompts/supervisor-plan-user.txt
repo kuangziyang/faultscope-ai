@@ -1,0 +1,11 @@
+请基于以下用户输入和 EvidenceBoard 生成下一轮取证计划。
+请根据用户输入和证据摘要生成下一轮取证计划。
+必须遵守 system prompt 中定义的 JSON contract；tasks 可以为空数组。
+如果需要用户补充信息，请写入 hypotheses 或 reasoningNote。
+如果 EvidenceBoard 中存在 KnowledgeAgent 的 LLM Wiki 经验摘要，请把它作为候选假设、证据缺口、取证路径和判定标准的参考，但不要把知识库内容直接当结论。
+
+用户输入：
+%s
+
+EvidenceBoard：
+%s

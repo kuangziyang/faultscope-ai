@@ -40,15 +40,15 @@ public class AgentConfig {
     AgentRegistry agentRegistry(LlmClient llmClient, CommandRunner commandRunner, CodeSearchProperties codeSearchProperties,
                                 ContainerCliTool containerCliTool, LokiQueryTool lokiQueryTool,
                                 KnowledgeSearchTool knowledgeSearchTool, JvmDiagnosticTool jvmDiagnosticTool,
-                                AgentCapabilityConfigService configService) {
-        ReActDomainAgentRunner reActRunner = new ReActDomainAgentRunner(llmClient, configService);
+                                AgentCapabilityConfigService configService, PromptTemplateService promptTemplateService) {
+        ReActDomainAgentRunner reActRunner = new ReActDomainAgentRunner(llmClient, configService, promptTemplateService);
         AgentScopeSupervisorRunner supervisorRunner = new AgentScopeSupervisorRunner(llmClient, configService);
         return new AgentRegistry(
                 new InputAgent(),
-                new SupervisorAgent(supervisorRunner),
+                new SupervisorAgent(supervisorRunner, knowledgeSearchTool, promptTemplateService),
                 new KnowledgeAgent(knowledgeSearchTool, reActRunner),
                 new LogAgent(lokiQueryTool, reActRunner),
-                new CodeAgent(commandRunner, codeSearchProperties, reActRunner),
+                new CodeAgent(commandRunner, codeSearchProperties, reActRunner, configService),
                 new DatabaseAgent(containerCliTool, reActRunner),
                 new RedisAgent(containerCliTool, reActRunner),
                 new JvmOomAgent(jvmDiagnosticTool, reActRunner),

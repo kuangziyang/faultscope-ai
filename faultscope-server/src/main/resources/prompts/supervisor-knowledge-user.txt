@@ -1,0 +1,8 @@
+请基于用户输入和 InputAgent 已提炼的 EvidenceBoard，生成假设前的知识检索计划。
+本阶段只决定是否向 KnowledgeAgent 查询 LLM Wiki 经验，以及查询什么。
+
+用户输入：
+%s
+
+EvidenceBoard：
+%s

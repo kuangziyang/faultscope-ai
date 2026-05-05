@@ -1,0 +1,2 @@
+可用工具 jvm_collect 读取 MAT 摘要或 JVM histogram。
+你需要自己判断是否需要采集 JVM/MAT 证据。

@@ -1,6 +1,7 @@
 package com.example.exceptionagent.agent;
 
 import com.example.exceptionagent.evidence.InMemoryEvidenceBoard;
+import com.example.exceptionagent.agentscope.AgentScopeSupervisorRunner;
 import com.example.exceptionagent.llm.LlmClient;
 import com.example.exceptionagent.model.AnalysisTask;
 import com.example.exceptionagent.model.EvidenceItem;
@@ -10,6 +11,7 @@ import com.example.exceptionagent.model.ReasoningState;
 import com.example.exceptionagent.model.ToolTask;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -90,6 +92,97 @@ class SupervisorAgentTest {
                 .contains("abandon connection")
                 .contains("OrderService.resetDemoData")
                 .contains("EvidenceBoard");
+    }
+
+    @Test
+    void routeKnowledgeBuildsPrePlanKnowledgeAgentTask() {
+        class CapturingLlmClient implements LlmClient {
+            private String capturedSystemPrompt = "";
+            private String capturedUserPrompt = "";
+
+            @Override
+            public String complete(String systemPrompt, String userPrompt) {
+                capturedSystemPrompt = systemPrompt;
+                capturedUserPrompt = userPrompt;
+                return """
+                        {
+                          "hypotheses": [],
+                          "tasks": [
+                            {
+                              "targetAgent": "KnowledgeAgent",
+                              "taskKind": "QUERY",
+                              "objective": "围绕 Druid abandon connection 检索常见原因和排查经验",
+                              "queries": ["DruidDataSource abandon connection", "JDBC Connection close"],
+                              "expectedSignals": ["knowledge_card_hit", "common_hypotheses"],
+                              "hypothesisIds": [],
+                              "evidenceGaps": ["生成假设前需要补充常见原因和判定标准"],
+                              "acceptanceCriteria": ["返回候选假设、证据缺口、取证路径和反模式，不给最终根因"]
+                            }
+                          ],
+                          "reasoningNote": "正式生成假设前先查 LLM Wiki 经验"
+                        }
+                        """;
+            }
+        }
+        CapturingLlmClient llmClient = new CapturingLlmClient();
+        SupervisorAgent supervisorAgent = new SupervisorAgent(new AgentScopeSupervisorRunner(llmClient));
+        InMemoryEvidenceBoard board = new InMemoryEvidenceBoard();
+        AnalysisTask task = AnalysisTask.created("DruidDataSource abandon connection");
+        board.append(EvidenceItem.create(task.id(), "InputAgent", "input", "text",
+                "识别异常类型为 connection_pool_abandoned", "service=faultscope-demo-service",
+                List.of("connection_pool_abandoned"), 0.9));
+
+        ReasoningState route = supervisorAgent.routeKnowledge(new AgentContext(task, task.input(), board));
+
+        assertThat(llmClient.capturedSystemPrompt)
+                .contains("知识路由阶段")
+                .contains("targetAgent 只能是 KnowledgeAgent");
+        assertThat(llmClient.capturedUserPrompt)
+                .contains("DruidDataSource abandon connection")
+                .contains("EvidenceBoard");
+        assertThat(route.hypotheses()).isEmpty();
+        assertThat(route.nextTasks()).singleElement().satisfies(taskItem -> {
+            assertThat(taskItem.targetAgent()).isEqualTo("KnowledgeAgent");
+            assertThat(taskItem.hypothesisIds()).isEmpty();
+            assertThat(taskItem.objective()).contains("常见原因").contains("排查经验");
+        });
+    }
+
+    @Test
+    void planFiltersKnowledgeAgentFromFormalEvidenceTasks() {
+        LlmClient llmClient = (systemPrompt, userPrompt) -> """
+                {
+                  "hypotheses": ["H1: 代码层存在连接未关闭"],
+                  "tasks": [
+                    {
+                      "targetAgent": "KnowledgeAgent",
+                      "objective": "继续查知识库",
+                      "queries": ["abandon connection"],
+                      "expectedSignals": ["knowledge_reference"],
+                      "hypothesisIds": ["H1"]
+                    },
+                    {
+                      "targetAgent": "CodeAgent",
+                      "objective": "检查 resetDemoData 是否关闭 Connection",
+                      "queries": ["OrderService.resetDemoData", "Connection.close"],
+                      "expectedSignals": ["missing_close"],
+                      "hypothesisIds": ["H1"]
+                    }
+                  ],
+                  "reasoningNote": "正式论证只保留事实取证 Agent"
+                }
+                """;
+        SupervisorAgent supervisorAgent = new SupervisorAgent(llmClient);
+
+        ReasoningState plan = supervisorAgent.plan(new AgentContext(
+                AnalysisTask.created("DruidDataSource abandon connection"),
+                "DruidDataSource abandon connection",
+                new InMemoryEvidenceBoard()
+        ));
+
+        assertThat(plan.nextTasks()).extracting(ToolTask::targetAgent)
+                .containsExactly("CodeAgent");
+        assertThat(plan.reasoningNote()).contains("过滤模型返回的未知 Agent");
     }
 
     @Test
@@ -178,7 +271,7 @@ class SupervisorAgentTest {
     }
 
     @Test
-    void planKeepsUnsupportedAgentsForCapabilityCheck() {
+    void planFiltersUnsupportedAgentsBeforeScheduling() {
         LlmClient weakLlm = (systemPrompt, userPrompt) -> """
                 {
                   "hypotheses": [
@@ -202,10 +295,89 @@ class SupervisorAgentTest {
 
         ReasoningState plan = supervisorAgent.plan(new AgentContext(task, task.input(), new InMemoryEvidenceBoard()));
 
-        assertThat(plan.nextTasks()).extracting("targetAgent")
-                .contains("MetricAgent");
+        assertThat(plan.nextTasks()).isEmpty();
         assertThat(plan.hypotheses()).contains("JVM频繁Full GC导致STW停顿引发请求超时");
-        assertThat(plan.reasoningNote()).contains("当前未提供具体故障现象与时间窗口");
+        assertThat(plan.reasoningNote())
+                .contains("当前未提供具体故障现象与时间窗口")
+                .contains("过滤模型返回的未知 Agent");
+    }
+
+    @Test
+    void evaluateDowngradesSupportedWhenEvidenceOnlyShowsSymptom() {
+        LlmClient llmClient = (systemPrompt, userPrompt) -> """
+                {
+                  "hypothesisId": "H1",
+                  "status": "SUPPORTED",
+                  "confidence": 0.9,
+                  "stopReasoning": true,
+                  "nextTasks": [],
+                  "reasoningNote": "查到相关异常日志，判断假设成立"
+                }
+                """;
+        SupervisorAgent supervisorAgent = new SupervisorAgent(llmClient);
+        InMemoryEvidenceBoard board = new InMemoryEvidenceBoard();
+        AnalysisTask task = AnalysisTask.created("java exception");
+        board.append(new EvidenceItem(
+                "e1", task.id(), "LogAgent", "LokiQueryTool", "LOG",
+                "NEUTRAL", List.of("缺少根因证据"), List.of("需要证明为什么触发"),
+                "查询相关错误日志", "查到 abandon connection 日志", "ERROR abandon connection",
+                List.of("symptom_log_found"), List.of("H1"),
+                0.82, Instant.now()
+        ));
+
+        HypothesisEvaluation evaluation = supervisorAgent.evaluate(
+                new AgentContext(task, task.input(), board),
+                "H1",
+                "H1: 某个具体原因导致错误发生",
+                List.of()
+        );
+
+        assertThat(evaluation.status()).isEqualTo("INSUFFICIENT");
+        assertThat(evaluation.confidence()).isLessThanOrEqualTo(0.45);
+        assertThat(evaluation.reasoningNote()).contains("没有 stance=SUPPORTS");
+    }
+
+    @Test
+    void planFiltersUnsupportedToolAgentsReturnedByModel() {
+        LlmClient llmClient = (systemPrompt, userPrompt) -> """
+                {
+                  "hypotheses": ["H1: 配置文件存在不合理参数"],
+                  "tasks": [
+                    {
+                      "targetAgent": "ConfigAgent",
+                      "taskKind": "QUERY",
+                      "objective": "检查配置文件",
+                      "queries": ["application.properties"],
+                      "expectedSignals": ["config_value"],
+                      "hypothesisIds": ["H1"],
+                      "evidenceGaps": ["缺少配置参数事实"],
+                      "acceptanceCriteria": ["返回具体配置项和值"]
+                    },
+                    {
+                      "targetAgent": "CodeAgent",
+                      "taskKind": "QUERY",
+                      "objective": "通过代码仓库读取配置文件",
+                      "queries": ["application.properties"],
+                      "expectedSignals": ["config_value"],
+                      "hypothesisIds": ["H1"],
+                      "evidenceGaps": ["缺少配置参数事实"],
+                      "acceptanceCriteria": ["返回具体配置项和值"]
+                    }
+                  ],
+                  "reasoningNote": "检查配置"
+                }
+                """;
+        SupervisorAgent supervisorAgent = new SupervisorAgent(llmClient);
+
+        ReasoningState plan = supervisorAgent.plan(new AgentContext(
+                AnalysisTask.created("configuration issue"),
+                "configuration issue",
+                new InMemoryEvidenceBoard()
+        ));
+
+        assertThat(plan.nextTasks()).extracting(ToolTask::targetAgent)
+                .containsExactly("CodeAgent");
+        assertThat(plan.reasoningNote()).contains("过滤模型返回的未知 Agent");
     }
 
 
@@ -311,6 +483,32 @@ class SupervisorAgentTest {
         assertThat(diagnosis.confidence()).isEqualTo(0.87);
         assertThat(diagnosis.repairSuggestions()).containsExactly("改为 try-with-resources", "补充提交回滚日志");
         assertThat(diagnosis.reasoningNote()).isEqualTo("基于 EvidenceBoard 中的代码证据归因");
+    }
+
+    @Test
+    void diagnoseAcceptsSnakeCaseModelJson() {
+        InMemoryEvidenceBoard board = new InMemoryEvidenceBoard();
+        AnalysisTask task = AnalysisTask.created("connection leak");
+        board.append(EvidenceItem.create(task.id(), "CodeAgent", "agentscope-shell-tool", "code",
+                "真实代码检索命中资源泄露", "OrderService.java#resetDemoData",
+                List.of("real_code_shell", "connection_not_closed"), 0.9));
+        LlmClient llmClient = (systemPrompt, userPrompt) -> """
+                {
+                  "root_cause": "OrderService.resetDemoData 方法中存在数据库连接未正确关闭的情况",
+                  "confidence": 0.86,
+                  "fix_direction": "在 resetDemoData 方法中使用 try-with-resources 或 finally 关闭连接",
+                  "reasoning_note": "H2 已被 CodeAgent 的代码证据支持"
+                }
+                """;
+        SupervisorAgent supervisorAgent = new SupervisorAgent(llmClient);
+
+        FinalDiagnosis diagnosis = supervisorAgent.diagnose(new AgentContext(task, task.input(), board));
+
+        assertThat(diagnosis.rootCause()).contains("resetDemoData").contains("未正确关闭");
+        assertThat(diagnosis.confidence()).isEqualTo(0.86);
+        assertThat(diagnosis.repairSuggestions())
+                .containsExactly("在 resetDemoData 方法中使用 try-with-resources 或 finally 关闭连接");
+        assertThat(diagnosis.reasoningNote()).isEqualTo("H2 已被 CodeAgent 的代码证据支持");
     }
 
     @Test

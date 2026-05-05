@@ -22,7 +22,7 @@ class SupervisorEvaluatorTest {
         SupervisorEvaluator evaluator = new SupervisorEvaluator(null);
         EvidenceItem evidence = new EvidenceItem(
                 "e1", "task1", "LogAgent", "LokiQueryTool", "LOG",
-                "artifact", "SUPPORT", List.of(), List.of(),
+                "SUPPORTS", List.of(), List.of(),
                 "查询日志", "发现 ERROR 日志", "ERROR日志内容",
                 List.of("ERROR"), List.of("H1"),
                 0.8, Instant.now()
@@ -38,14 +38,14 @@ class SupervisorEvaluatorTest {
         SupervisorEvaluator evaluator = new SupervisorEvaluator(null);
         EvidenceItem evidence1 = new EvidenceItem(
                 "e1", "task1", "LogAgent", "LokiQueryTool", "LOG",
-                "artifact", "SUPPORT", List.of(), List.of(),
+                "SUPPORTS", List.of(), List.of(),
                 "查询日志", "发现 ERROR 日志", "ERROR日志内容",
                 List.of("ERROR"), List.of("H1"),
                 0.8, Instant.now()
         );
         EvidenceItem evidence2 = new EvidenceItem(
                 "e2", "task1", "DatabaseAgent", "ContainerCliTool", "DB",
-                "artifact", "SUPPORT", List.of(), List.of(),
+                "SUPPORTS", List.of(), List.of(),
                 "查询数据库", "发现锁等待", "数据库锁日志",
                 List.of("lock"), List.of("H1"),
                 0.9, Instant.now()
